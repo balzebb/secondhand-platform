@@ -1,0 +1,625 @@
+<script setup lang="ts">
+import MarketHero from './components/MarketHero.vue'
+import ProductCard from './components/ProductCard.vue'
+import AppIcon from './components/AppIcon.vue'
+import { useSectionNavigation } from './composables/useSectionNavigation'
+import TicketChat from './TicketChat.vue'
+import PlatformInformation from './PlatformInformation.vue'
+import MemberRecovery from './MemberRecovery.vue'
+import MemberPasswordChange from './MemberPasswordChange.vue'
+const showPasswordChange = ref(false)
+import AddressBook from './AddressBook.vue'
+import OrderHistory from './OrderHistory.vue'
+import OrderReviews from './OrderReviews.vue'
+import OrderSubmission from './OrderSubmission.vue'
+const activeOrderHistory = ref<number | null>(null)
+const activeTicketChat = ref<{ id: number; status: string } | null>(null)
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+const navigationHeader = useTemplateRef<HTMLElement>('navigationHeader')
+const { activeSection } = useSectionNavigation(['market', 'my-products', 'orders', 'messages', 'chats', 'support'], navigationHeader)
+type Product = { id: number; sellerId: number; title: string; price: number; category: string; condition: string; seller: string; campus: string; description: string; status: string }
+type ApiProduct = { id: number; seller_id: number; seller_nickname?: string; title: string; category: string; price: number; condition_level: number; description?: string; status: string }
+type Order = { id: number; orderNo: string; buyerId: number; sellerId: number; amount: number; status: string; logisticsNo?: string; confirmationRequired?: boolean; sellerConfirmed?: boolean; confirmationUnknown?:boolean; reviewed?:boolean; addressSnapshot?: { recipientName: string; phone: string; detail: string } }
+const activeOrderReviews=ref<Order|null>(null),tradeCompletionEnabled=ref(false)
+const selectedAddressId = ref<number | null>(null)
+const priorityLabel=(value:string)=>({HIGH:'高',NORMAL:'普通',LOW:'低'} as Record<string,string>)[value]||value
+type Ticket = { priority?:string; suggestion_reason?:string; manually_adjusted?:number; id: number; subject: string; content: string; status: string; handling_note?: string; create_time?: string }
+type Notice = { id: number; title: string; content: string; type: string; read_status: boolean; create_time?: string }
+type Chat = { id: number; sender_id: number; receiver_id: number; product_id?: number; content: string; read_status: boolean; create_time?: string }
+type Report = { id: number; reason: string; status: string; review_note?: string; source?: string; target_type?: string; target_id?: number }
+type Appeal = { id: number; report_id: number; reason: string; status: string; decision_note?: string }
+const categories = ['全部', '数码', '教材', '生活用品', '运动户外', '服饰鞋包']
+const activeCategory = ref('全部'), keyword = ref(''), minPrice = ref<number | null>(null), maxPrice = ref<number | null>(null), minCondition = ref(0), sortMode = ref<'default' | 'price-asc' | 'price-desc'>('default'), notice = ref(''), selected = ref<Product | null>(null), showPublish = ref(false), showAuth = ref(false), showTicket = ref(false), showChat = ref(false), authMode = ref<'login' | 'register'>('login')
+const token = ref(localStorage.getItem('secondhand-token') || ''), nickname = ref(localStorage.getItem('secondhand-nickname') || ''), memberId = ref(Number(localStorage.getItem('secondhand-member-id') || '0'))
+const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:48080/api'
+const orderSubmission = ref<InstanceType<typeof OrderSubmission>|null>(null)
+watch(token, () => { selectedAddressId.value = null; activeOrderHistory.value = null; activeOrderReviews.value=null;tradeCompletionEnabled.value=false })
+watch(selected, () => { selectedAddressId.value = null })
+const products = ref<Product[]>([])
+const marketPage=ref(1),marketTotal=ref(0),marketBusy=ref(false),marketSize=12
+let marketRequest=0,marketFilterTimer:ReturnType<typeof setTimeout>|undefined
+const productImages = ref<Record<number, string[]>>({})
+async function loadProductImages(id: number) {
+  try { const result = await fetch(`${apiBase}/products/${id}/images`).then(response => response.json()); if (result.code === 0) productImages.value[id] = result.data.map((image: { url: string }) => new URL(image.url, apiBase).href) }
+  catch { productImages.value[id] = [] }
+}
+async function uploadProductImage(product: Product, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || !requireLogin()) return
+  if (file.size > 5 * 1024 * 1024) { notice.value = '图片不能超过 5 MB'; input.value = ''; return }
+  const form = new FormData(); form.append('file', file)
+  try { const response = await fetch(`${apiBase}/products/${product.id}/images`, { method: 'POST', headers: headers(), body: form }); const result = await response.json(); notice.value = response.ok && result.code === 0 ? '商品图片上传成功。' : (result.message || '上传失败，请检查图片格式、尺寸或数量'); await loadProductImages(product.id) }
+  catch { notice.value = '图片上传失败，请稍后重试。' }
+  finally { input.value = '' }
+}
+async function deleteProductImage(product: Product, url: string) {
+  if (!requireLogin() || !window.confirm('确认移除此商品图片？')) return
+  const id = url.substring(url.lastIndexOf('/') + 1)
+  try { const response = await fetch(`${apiBase}/products/${product.id}/images/${id}`, { method: 'DELETE', headers: headers() }); const result = await response.json(); notice.value = response.ok && result.code === 0 ? '图片已从商品展示中移除。' : (result.message || '移除失败'); await loadProductImages(product.id) }
+  catch { notice.value = '暂时无法移除图片。' }
+}
+const myProducts = ref<Product[]>([])
+const myProductsPage=ref(1),myProductsTotal=ref(0),myProductsStatus=ref(''),myProductsBusy=ref(false)
+const myProductsSize=12
+let myProductsRequest=0
+const orders = ref<Order[]>([])
+const ordersPage=ref(1),ordersTotal=ref(0),ordersStatus=ref(''),ordersDirection=ref('ALL'),ordersBusy=ref(false),ordersSize=12
+const orderStatuses=['PENDING_PAYMENT','PAID','SHIPPED','COMPLETED','CANCELED','REFUNDING','DISPUTED','REFUNDED']
+let ordersRequest=0
+const tickets = ref<Ticket[]>([])
+const ticketUnread = ref<Record<number, number>>({})
+const messages = ref<Notice[]>([])
+const chats = ref<Chat[]>([])
+const reports = ref<Report[]>([])
+const penalties = ref<Report[]>([])
+async function loadPenalties() {
+  if (!requireLogin()) return
+  const session=token.value,identity=memberId.value
+  try {
+    const response=await fetch(`${apiBase}/reports/penalties`,{headers:headers(),signal:AbortSignal.timeout(8000)}),result=await response.json()
+    if(session!==token.value||identity!==memberId.value)return
+    if(response.status===401){clearSession();notice.value='登录已失效，请重新登录。';return}
+    if(!response.ok||result.code!==0)throw new Error(result.message||'处罚记录加载失败。')
+    penalties.value=result.data
+  }catch(error){if(session===token.value&&identity===memberId.value)notice.value=error instanceof Error?error.message:'处罚记录加载失败。'}
+}
+const appeals = ref<Appeal[]>([])
+const appealSubmitting = ref<number | null>(null)
+const pendingAppeal = (reportId: number) => appeals.value.some(item => item.report_id === reportId && item.status === 'PENDING')
+const appealStatusLabel = (status: string) => ({PENDING:'等待管理员复核',APPROVED:'已通过',REJECTED:'未通过'} as Record<string,string>)[status] || status
+async function refreshGovernance() {
+  if (!requireLogin()) return
+  await Promise.all([loadPenalties(), loadAppeals(), loadMyProducts(), loadProducts()])
+}
+onMounted(() => { if (token.value) void refreshGovernance() })
+watch(token, () => { if (token.value) void refreshGovernance() })
+const chatPeer = ref<{ id?: number; sellerId: number; seller: string } | null>(null)
+const faqAnswer = ref('')
+const ticketDraft = ref<{ subject: string; content: string; orderId?: number; priority?:string; priorityReason?:string } | null>(null)
+const assistantHistory = ref<{ role: 'USER' | 'ASSISTANT'; content: string }[]>([])
+const assistantQuestion = ref(''), ticketSubmitting = ref(false)
+let handoffRetry: { payload: string; requestId: string } | undefined
+const pendingHandoff = ref(false)
+const handoffContext = ref({ evidenceSummary: '', attemptedSolutions: '' })
+function handoffCacheKey() { return `secondhand-handoff:${apiBase}:${memberId.value}` }
+function clearHandoffRetry() {
+  try { sessionStorage.removeItem(handoffCacheKey()) } catch { }
+  handoffRetry = undefined; pendingHandoff.value = false
+}
+function loadHandoffRetry() {
+  handoffRetry = undefined; pendingHandoff.value = false
+  if (!token.value || !memberId.value) return
+  try {
+    const cached = sessionStorage.getItem(handoffCacheKey())
+    if (!cached) return
+    const saved = JSON.parse(cached)
+    if (typeof saved.payload !== 'string' || saved.payload.length > 50000 || typeof saved.requestId !== 'string' || !/^[0-9a-f-]{36}$/.test(saved.requestId)) throw new Error('invalid recovery record')
+    const payload = JSON.parse(saved.payload)
+    if (typeof payload.subject !== 'string' || typeof payload.content !== 'string' || typeof payload.question !== 'string' || !Array.isArray(payload.messages)) throw new Error('invalid recovery payload')
+    handoffRetry = { payload: saved.payload, requestId: saved.requestId }; pendingHandoff.value = true
+  } catch { clearHandoffRetry() }
+}
+loadHandoffRetry()
+function restoreHandoff() {
+  if (!handoffRetry) return
+  const saved = JSON.parse(handoffRetry.payload)
+  ticketDraft.value = { subject: saved.subject, content: saved.content, orderId: saved.orderId }
+  assistantQuestion.value = saved.question; assistantHistory.value = saved.messages
+  handoffContext.value = { evidenceSummary: saved.evidenceSummary, attemptedSolutions: saved.attemptedSolutions }
+  showTicket.value = true
+  notice.value = '已恢复未确认转接。请保持原内容并重试，以核对原请求结果。'
+}
+let assistantRequest: AbortController | undefined
+watch(token, () => { assistantRequest?.abort(); assistantRequest = undefined; faqAnswer.value = ''; ticketDraft.value = null; showTicket.value = false; assistantHistory.value = []; assistantQuestion.value = ''; loadHandoffRetry(); handoffContext.value = { evidenceSummary: '', attemptedSolutions: '' } })
+watch(showTicket, (open) => { if (!open) ticketDraft.value = null })
+const evidenceTarget = ref<{ kind: 'REPORT' | 'REFUND'; id: number; canUpload: boolean } | null>(null)
+const evidenceUrls = ref<string[]>([]), evidenceBusy = ref(false)
+let evidenceVersion = 0
+function closeEvidence() {
+  evidenceVersion++
+  evidenceUrls.value.forEach(url => URL.revokeObjectURL(url))
+  evidenceUrls.value = []; evidenceTarget.value = null
+}
+async function openEvidence(kind: 'REPORT' | 'REFUND', id: number, canUpload: boolean) {
+  if (!requireLogin()) return
+  closeEvidence(); evidenceTarget.value = { kind, id, canUpload }
+  const version = evidenceVersion, session = token.value
+  try {
+    const response = await fetch(`${apiBase}/evidence/${kind}/${id}`, { headers: headers() })
+    const result = await response.json()
+    if (!response.ok || result.code !== 0) throw new Error(result.message || '凭证加载失败')
+    for (const item of result.data as { id: string }[]) {
+      const image = await fetch(`${apiBase}/evidence-files/${item.id}`, { headers: { Authorization: `Bearer ${session}` } })
+      if (!image.ok) throw new Error('凭证图片读取失败')
+      const blob = await image.blob()
+      if (version !== evidenceVersion || token.value !== session) return
+      evidenceUrls.value.push(URL.createObjectURL(blob))
+    }
+  } catch (error) { if (version === evidenceVersion && token.value === session) notice.value = error instanceof Error ? error.message : '凭证加载失败' }
+}
+async function uploadEvidence(event: Event) {
+  const input = event.target as HTMLInputElement, file = input.files?.[0], target = evidenceTarget.value
+  if (!file || !target?.canUpload || evidenceBusy.value || !requireLogin()) return
+  if (file.size > 5 * 1024 * 1024) { notice.value = '凭证不能超过 5 MB'; input.value = ''; return }
+  const session = token.value
+  evidenceBusy.value = true
+  const form = new FormData(); form.append('file', file)
+  try {
+    const response = await fetch(`${apiBase}/evidence/${target.kind}/${target.id}`, { method: 'POST', headers: headers(), body: form })
+    const result = await response.json()
+    if (token.value !== session) return
+    notice.value = response.ok && result.code === 0 ? '私有凭证已上传。' : (result.message || '上传失败，请检查图片或数量限制')
+    if (evidenceTarget.value?.id === target.id && evidenceTarget.value.kind === target.kind) await openEvidence(target.kind, target.id, target.canUpload)
+  } catch { if (token.value === session) notice.value = '凭证上传失败，请稍后重试。' }
+  finally { evidenceBusy.value = false; input.value = '' }
+}
+const refunds = ref<{ id: number; order_id: number; applicant_id: number; seller_id: number; reason: string; status: string; ticket_id?: number }[]>([])
+async function requestRefundDispute(id: number) {
+  const note = window.prompt('请说明需要客服介入的原因，提交后转为争议工单')
+  if (!note?.trim() || !requireLogin()) return
+  try { const response = await fetch(`${apiBase}/refunds/${id}/dispute`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ note: note.trim() }) }); const result = await response.json(); notice.value = result.code === 0 ? '争议工单已创建。' : (result.message || '请求失败'); await Promise.all([loadRefunds(), loadOrders(), loadTickets()]) }
+  catch { notice.value = '暂时无法请求客服介入。' }
+}
+async function loadRefunds() {
+  if (!requireLogin()) return
+  try { const response = await fetch(`${apiBase}/refunds/mine`, { headers: headers() }); const result = await response.json(); if (result.code === 0) refunds.value = result.data; else notice.value = result.message || '售后加载失败' }
+  catch { notice.value = '暂时无法加载售后申请。' }
+}
+async function viewOrderFlows(order: Order) {
+  if (!requireLogin()) return
+  try {
+    const response = await fetch(`${apiBase}/orders/${order.id}/flows`, { headers: headers() })
+    const result = await response.json()
+    if (!response.ok || result.code !== 0) { notice.value = result.message || '流水加载失败'; return }
+    window.alert(result.data.map((flow: { flow_no: string; type: string; amount: number; status: string; create_time: string }) => `${flow.flow_no}\n${flow.type === 'PAY' ? '模拟支付' : '模拟退款'} ¥${flow.amount} · ${flow.status}\n${new Date(flow.create_time).toLocaleString()}`).join('\n\n') || '此订单尚无交易流水')
+  } catch { notice.value = '暂时无法查询交易流水。' }
+}
+async function viewRefundHistory(id: number) {
+  if (!requireLogin()) return
+  try {
+    const response = await fetch(`${apiBase}/refunds/${id}/history`, { headers: headers() })
+    const result = await response.json()
+    if (!response.ok || result.code !== 0) { notice.value = result.message || '处理历史加载失败'; return }
+    window.alert(result.data.map((entry: { create_time: string; actor_type: string; action: string; to_status: string; note: string }) => `${new Date(entry.create_time).toLocaleString()} · ${entry.actor_type} · ${entry.action} → ${entry.to_status}\n${entry.note}`).join('\n\n') || '暂无历史；旧退款不补造处理记录')
+  } catch { notice.value = '暂时无法查询退款处理历史。' }
+}
+async function respondRefund(id: number, decision: 'APPROVE' | 'REJECT') {
+  const note = window.prompt(decision === 'APPROVE' ? '请输入同意退款说明' : '请输入拒绝原因，拒绝后自动创建争议工单')
+  if (!note?.trim()) return
+  try { const response = await fetch(`${apiBase}/refunds/${id}/seller-response`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ decision, note: note.trim() }) }); const result = await response.json(); notice.value = result.code === 0 ? '卖家响应已保存。' : (result.message || '响应失败'); await Promise.all([loadRefunds(), loadOrders(), loadTickets()]) }
+  catch { notice.value = '暂时无法处理退款。' }
+}
+function toProduct(raw: ApiProduct): Product {
+  const condition = raw.condition_level >= 9 ? '九成新' : raw.condition_level >= 8 ? '八成新' : '七成新'
+  return { id: raw.id, sellerId: raw.seller_id, title: raw.title, price: raw.price, category: raw.category || '生活用品', condition, seller: raw.seller_nickname || `同学 #${raw.seller_id}`, campus: '校内自提', description: raw.description || '卖家暂未补充商品描述。', status: raw.status }
+}
+let productDetailVersion = 0
+async function openProduct(product: Product) {
+  const version = ++productDetailVersion
+  try {
+    const response = await fetch(`${apiBase}/products/${product.id}`, { signal: AbortSignal.timeout(8000) })
+    const result = await response.json()
+    if (version !== productDetailVersion) return
+    if (response.ok && result.code === 0) { selected.value = toProduct(result.data); await loadProductImages(product.id) }
+    else { selected.value = null; notice.value = result.message || '商品已不可交易，请刷新列表。'; await loadProducts() }
+  } catch { if (version === productDetailVersion) notice.value = '商品详情读取失败，请稍后重试。' }
+}
+async function loadProducts(page:number=marketPage.value) {
+  const version=++marketRequest
+  marketBusy.value=true
+  try {
+    const query=new URLSearchParams({page:String(page),size:String(marketSize),sort:sortMode.value,minCondition:String(minCondition.value)})
+    if(keyword.value.trim())query.set('keyword',keyword.value.trim())
+    if(activeCategory.value!=='全部')query.set('category',activeCategory.value)
+    if(minPrice.value!==null&&String(minPrice.value)!=='')query.set('minPrice',String(minPrice.value))
+    if(maxPrice.value!==null&&String(maxPrice.value)!=='')query.set('maxPrice',String(maxPrice.value))
+    const response = await fetch(`${apiBase}/products?${query}`,{signal:AbortSignal.timeout(8000)})
+    const result = await response.json()
+    if(version!==marketRequest)return
+    if(response.ok&&result.code===0){
+      const last=Math.max(1,Math.ceil(result.data.total/marketSize))
+      if(page>last){await loadProducts(last);return}
+      marketPage.value=result.data.page;marketTotal.value=result.data.total
+      products.value=result.data.records.map(toProduct)
+      await Promise.all(products.value.map(product=>loadProductImages(product.id)))
+    }else{products.value=[];marketTotal.value=0;notice.value=result.message||'市场查询失败'}
+  } catch { if(version===marketRequest)notice.value = '无法连接后端，请稍后刷新重试。' }
+  finally{if(version===marketRequest)marketBusy.value=false}
+}
+watch([keyword,activeCategory,minPrice,maxPrice,minCondition,sortMode],()=>{
+  marketRequest++;marketPage.value=1;marketBusy.value=true
+  clearTimeout(marketFilterTimer);marketFilterTimer=setTimeout(()=>void loadProducts(1),250)
+})
+onUnmounted(()=>{marketRequest++;clearTimeout(marketFilterTimer)})
+async function loadMyProducts(page:number|Event=myProductsPage.value) {
+  if (!requireLogin()) return
+  if(typeof page!=='number')page=myProductsPage.value
+  const version=++myProductsRequest,session=token.value,identity=memberId.value
+  myProductsBusy.value=true
+  try {
+    const query=new URLSearchParams({page:String(page),size:String(myProductsSize)})
+    if(myProductsStatus.value)query.set('status',myProductsStatus.value)
+    const response = await fetch(`${apiBase}/products/mine?${query}`, { headers: headers(),signal:AbortSignal.timeout(8000) })
+    const result = await response.json()
+    if(version!==myProductsRequest||session!==token.value||identity!==memberId.value)return
+    if (response.ok && result.code === 0) {
+      const last=Math.max(1,Math.ceil(result.data.total/myProductsSize))
+      if(page>last){await loadMyProducts(last);return}
+      myProductsTotal.value=result.data.total;myProductsPage.value=result.data.page
+      myProducts.value = result.data.records.map(toProduct)
+      await Promise.all(myProducts.value.filter(product=>product.status==='ON_SALE').map(product => loadProductImages(product.id)))
+    }
+    else notice.value = result.message || '加载我的发布失败'
+  } catch { if(version===myProductsRequest&&session===token.value)notice.value = '加载我的发布失败，请检查连接后重试。' }
+  finally{if(version===myProductsRequest)myProductsBusy.value=false}
+}
+watch(myProductsStatus,()=>{myProductsPage.value=1;if(token.value)void loadMyProducts(1)})
+async function editProduct(product: Product) {
+  if (!requireLogin()) return
+  const title = window.prompt('商品标题', product.title)
+  if (!title?.trim()) return
+  const priceText = window.prompt('售价（元）', String(product.price))
+  const price = Number(priceText)
+  if (!Number.isFinite(price) || price <= 0) { notice.value = '请输入有效售价。'; return }
+  const description = window.prompt('商品描述', product.description)
+  if (description === null) return
+  try {
+    const response = await fetch(`${apiBase}/products/${product.id}`, { method: 'PUT', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ title: title.trim(), price, category: product.category, conditionLevel: product.condition === '九成新' ? 9 : product.condition === '八成新' ? 8 : 7, description: description.trim() }) })
+    const result = await response.json()
+    if (result.code !== 0) { notice.value = result.message || '修改失败'; return }
+    notice.value = '商品信息已更新。'; await Promise.all([loadProducts(), loadMyProducts()])
+  } catch { notice.value = '后端暂未启动，暂不能修改商品。' }
+}
+async function offShelfProduct(product: Product) {
+  if (!requireLogin() || !window.confirm(`确认下架“${product.title}”吗？`)) return
+  try {
+    const response = await fetch(`${apiBase}/products/${product.id}/off-shelf`, { method: 'POST', headers: headers() })
+    const result = await response.json()
+    if (result.code !== 0) { notice.value = result.message || '下架失败'; return }
+    notice.value = '商品已下架。'; await Promise.all([loadProducts(), loadMyProducts()])
+  } catch { notice.value = '后端暂未启动，暂不能下架商品。' }
+}
+onMounted(()=>void loadProducts())
+const visibleProducts=computed(()=>products.value)
+const unreadNoticeCount = computed(() => messages.value.filter((item) => !item.read_status).length)
+const unreadChatCount = computed(() => chats.value.filter((item) => item.receiver_id === memberId.value && !item.read_status).length)
+let messageTimer: ReturnType<typeof setInterval> | undefined
+let messageRequest: AbortController | undefined
+function clearSession() {
+  showPasswordChange.value = false
+  activeTicketChat.value = null
+  closeEvidence()
+  token.value = ''; nickname.value = ''; memberId.value = 0
+  for (const key of ['secondhand-token', 'secondhand-nickname', 'secondhand-member-id']) localStorage.removeItem(key)
+  ordersRequest++;ordersPage.value=1;ordersTotal.value=0;ordersStatus.value='';ordersDirection.value='ALL';ordersBusy.value=false
+  orders.value = []; myProducts.value = []; tickets.value = []; messages.value = []; chats.value = []; reports.value = []; appeals.value = []
+  myProductsRequest++;myProductsPage.value=1;myProductsTotal.value=0;myProductsStatus.value='';myProductsBusy.value=false
+  refunds.value = []
+  penalties.value = []
+  ticketUnread.value = {}
+  showChat.value = false; showTicket.value = false; showPublish.value = false; chatPeer.value = null
+}
+async function syncMessages() {
+  if (!token.value || document.hidden || messageRequest) return
+  const sessionToken = token.value
+  const controller = new AbortController()
+  messageRequest = controller
+  const timeout = setTimeout(() => controller.abort(), 8000)
+  try {
+    const responses = await Promise.all(['/notices', '/chats/mine', '/ticket-chat/unread'].map(path => fetch(`${apiBase}${path}`, {
+      headers: { Authorization: `Bearer ${sessionToken}` }, signal: controller.signal
+    })))
+    if (token.value !== sessionToken) return
+    if (responses.some(response => response.status === 401)) {
+      clearSession(); notice.value = '登录已失效，请重新登录。'; return
+    }
+    const [noticeResult, chatResult, ticketResult] = await Promise.all(responses.map(response => response.json()))
+    if (token.value !== sessionToken) return
+    if (noticeResult.code === 0) messages.value = noticeResult.data
+    if (chatResult.code === 0) chats.value = chatResult.data
+    if (ticketResult.code === 0) ticketUnread.value = Object.fromEntries(ticketResult.data.map((item: { ticket_id: number; unread_count: number }) => [item.ticket_id, Number(item.unread_count)]))
+  } catch {
+    // A temporary connection failure keeps the last successfully loaded messages.
+  } finally {
+    clearTimeout(timeout)
+    if (messageRequest === controller) messageRequest = undefined
+  }
+}
+function resumeMessages() { if (!document.hidden) void syncMessages() }
+watch(token, () => { messageRequest?.abort(); messageRequest = undefined; void syncMessages() })
+onMounted(() => {
+  void syncMessages()
+  messageTimer = setInterval(() => { void syncMessages() }, 3000)
+  document.addEventListener('visibilitychange', resumeMessages)
+  window.addEventListener('focus', resumeMessages)
+})
+onUnmounted(() => {
+  closeEvidence()
+  if (messageTimer) clearInterval(messageTimer)
+  messageRequest?.abort()
+  document.removeEventListener('visibilitychange', resumeMessages)
+  window.removeEventListener('focus', resumeMessages)
+})
+function headers(extra: Record<string, string> = {}) { return { ...extra, ...(token.value ? { Authorization: `Bearer ${token.value}` } : {}) } }
+function requireLogin() { if (token.value) return true; showAuth.value = true; notice.value = '请先登录后再进行交易操作。'; return false }
+async function buyNow(product: Product) {
+  if (!requireLogin()) return
+  await orderSubmission.value?.buy(product.id,product.title,selectedAddressId.value)
+}
+async function onOrderCreated(orderNo:string) {
+  notice.value=`订单 ${orderNo} 已确认，请继续模拟支付。`
+  selected.value=null
+  await loadOrders()
+}
+async function loadOrders(page:number|Event=ordersPage.value) {
+  if(!requireLogin())return
+  if(typeof page!=='number')page=ordersPage.value
+  const version=++ordersRequest,session=token.value,identity=memberId.value
+  ordersBusy.value=true
+  try{
+    const query=new URLSearchParams({page:String(page),size:String(ordersSize),direction:ordersDirection.value})
+    if(ordersStatus.value)query.set('status',ordersStatus.value)
+    const response=await fetch(`${apiBase}/orders/mine?${query}`,{headers:headers(),signal:AbortSignal.timeout(8000)})
+    const result=await response.json()
+    if(version!==ordersRequest||session!==token.value||identity!==memberId.value)return
+    if(response.ok&&result.code===0){
+      const last=Math.max(1,Math.ceil(result.data.total/ordersSize))
+      if(page>last){await loadOrders(last);return}
+      ordersPage.value=result.data.page;ordersTotal.value=result.data.total
+      orders.value=result.data.records.map((o: Record<string, unknown>)=>({id:o.id,orderNo:o.order_no,buyerId:o.buyer_id,sellerId:o.seller_id,amount:o.amount,status:o.status,logisticsNo:o.logistics_no,addressSnapshot:o.address_snapshot?JSON.parse(String(o.address_snapshot)):undefined}))
+      await loadTradeCompletion(version,session,identity)
+    }else notice.value=result.message||'订单加载失败'
+  }catch{if(version===ordersRequest&&session===token.value)notice.value='订单加载失败，请重试。'}
+  finally{if(version===ordersRequest)ordersBusy.value=false}
+}
+watch([ordersStatus,ordersDirection],()=>{ordersPage.value=1;if(token.value)void loadOrders(1)})
+async function loadTradeCompletion(version:number,session:string,identity:number){
+  try{
+    const response=await fetch(`${apiBase}/orders/completion-features`,{headers:{Authorization:`Bearer ${session}`},signal:AbortSignal.timeout(8000)})
+    if(version!==ordersRequest||session!==token.value||identity!==memberId.value)return
+    if(response.status===404){tradeCompletionEnabled.value=false;return}
+    if(!response.ok)throw new Error('无法确认交易扩展能力，请刷新订单')
+    const feature=await response.json()
+    tradeCompletionEnabled.value=feature.code===0&&feature.data.sellerConfirmation===true&&feature.data.orderReviews===true
+    if(!tradeCompletionEnabled.value||!orders.value.length)return
+    orders.value=orders.value.map(order=>({...order,confirmationUnknown:true}))
+    const summaryResponse=await fetch(`${apiBase}/orders/completion-summary?orderIds=${orders.value.map(order=>order.id).join(',')}`,{headers:{Authorization:`Bearer ${session}`},signal:AbortSignal.timeout(8000)})
+    const result=await summaryResponse.json()
+    if(version!==ordersRequest||session!==token.value||identity!==memberId.value)return
+    if(!summaryResponse.ok||result.code!==0)throw new Error(result.message||'确认状态读取失败，请刷新订单')
+    const summary=new Map<number,Record<string,unknown>>(result.data.map((row:Record<string,unknown>)=>[Number(row.order_id),row]))
+    orders.value=orders.value.map(order=>{const row=summary.get(order.id);return {...order,confirmationUnknown:!row,confirmationRequired:row?Number(row.required)!==0:undefined,sellerConfirmed:row?.confirmed_at!=null,reviewed:row?.reviewed===true}})
+  }catch(error){if(version===ordersRequest&&session===token.value){orders.value=orders.value.map(order=>({...order,confirmationUnknown:true}));notice.value=error instanceof Error?error.message:'交易扩展读取失败，请刷新订单'}}
+}
+async function orderAction(order: Order, action: 'seller-confirm' | 'pay' | 'ship' | 'confirm-receipt' | 'cancel' | 'refund') { if (!requireLogin()) return; let url = `${apiBase}/orders/${order.id}/${action}`; let options: RequestInit = { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }) }; if (action === 'refund') { const reason = window.prompt('请说明退款原因（最多 500 字）'); if (!reason?.trim()) return; url = `${apiBase}/refunds`; options.body = JSON.stringify({ orderId: order.id, reason: reason.trim() }); } if (action === 'ship') { const logisticsNo = window.prompt('请输入物流单号或校内交接说明'); if (!logisticsNo?.trim()) return; options.body = JSON.stringify({ logisticsNo: logisticsNo.trim() }); } if (action === 'seller-confirm' && !window.confirm('确认接受此已支付订单并履约？确认后才可发货。')) return; if (action === 'cancel' && !window.confirm('确认取消该待支付订单吗？商品将恢复在售。')) return; try { const response = await fetch(url, options); const result = await response.json(); notice.value = result.code === 0 ? (action === 'refund' ? '退款申请已提交，等待卖家响应。' : action === 'cancel' ? '订单已取消，商品已恢复在售。' : '订单状态已更新。') : (result.message || '操作失败'); await loadOrders(); await loadMessages(); await loadRefunds(); } catch { notice.value = '后端暂未启动，暂不能处理订单。' } }
+async function reportProduct(product: Product) { if (!requireLogin()) return; const reason = window.prompt('请简要说明举报原因（最多 500 字）'); if (!reason?.trim()) return; try { const response = await fetch(`${apiBase}/reports`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ targetType: 'PRODUCT', targetId: product.id, reason: reason.trim() }) }); const result = await response.json(); notice.value = result.code === 0 ? '举报已提交，管理员将按流程复核。' : (result.message || '举报提交失败'); } catch { notice.value = '后端暂未启动，暂不能提交举报。' } }
+async function reportUser(product: Product) { if (!requireLogin()) return; const reason = window.prompt('请说明举报该卖家的原因（最多 500 字）'); if (!reason?.trim()) return; try { const response = await fetch(`${apiBase}/reports`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ targetType: 'USER', targetId: product.sellerId, reason: reason.trim() }) }); const result = await response.json(); notice.value = result.code === 0 ? '用户举报已提交，可在我的举报中查看进度。' : (result.message || '举报提交失败'); } catch { notice.value = '网络异常，暂不能提交举报。' } }
+const publishing = ref(false)
+async function publish(event: Event) {
+  if (publishing.value || !requireLogin()) return
+  const form = new FormData(event.target as HTMLFormElement)
+  const title = String(form.get('title') || '').trim(), price = Number(form.get('price'))
+  const files = form.getAll('images').filter((value): value is File => value instanceof File && value.size > 0)
+  if (!title || !Number.isFinite(price) || price <= 0) { notice.value = '请填写标题及有效价格。'; return }
+  if (files.length > 4 || files.some(file => file.size > 5 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(file.type))) { notice.value = '最多选择 4 张 PNG/JPEG，每张不超过 5 MB。'; return }
+  publishing.value = true
+  try {
+    const condition = String(form.get('condition'))
+    const response = await fetch(`${apiBase}/products`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ title, price, category: String(form.get('category')), conditionLevel: condition === '九成新' ? 9 : condition === '八成新' ? 8 : 7, description: String(form.get('description') || '') }) })
+    const result = await response.json()
+    if (!response.ok || result.code !== 0) { notice.value = result.message || '发布失败'; return }
+    const product = toProduct(result.data)
+    product.seller = nickname.value || product.seller
+    showPublish.value = false
+    let failed = 0
+    for (const file of files) {
+      const upload = new FormData(); upload.append('file', file)
+      try {
+        const uploadResponse = await fetch(`${apiBase}/products/${product.id}/images`, { method: 'POST', headers: headers(), body: upload })
+        const uploadResult = await uploadResponse.json()
+        if (!uploadResponse.ok || uploadResult.code !== 0) failed++
+      } catch { failed++ }
+    }
+    await loadProductImages(product.id)
+    notice.value = failed ? `商品已发布，但 ${failed} 张图片上传失败，可在“我的发布”补传，请勿重复发布。` : '商品及所选图片已发布。'
+    await Promise.all([loadMyProducts(),loadProducts()])
+  } catch { notice.value = '发布请求未成功确认，请刷新“我的发布”核对后再重试。' }
+  finally { publishing.value = false }
+}
+async function loadTickets() { if (!requireLogin()) return; const result = await fetch(`${apiBase}/tickets/mine`, { headers: headers() }).then(r => r.json()); if (result.code === 0) tickets.value = result.data }
+async function viewTicketHistory(item: Ticket) {
+  if (!requireLogin()) return
+  try {
+    const response = await fetch(`${apiBase}/tickets/${item.id}/history`, { headers: headers() })
+    const result = await response.json()
+    if (!response.ok || result.code !== 0) { notice.value = result.message || '无法加载处理历史'; return }
+    window.alert(result.data.map((entry: { create_time: string; from_status?: string; to_status: string; note: string }) => `${new Date(entry.create_time).toLocaleString()} · ${entry.from_status || '提交'} → ${entry.to_status}\n${entry.note}`).join('\n\n') || '暂无处理历史')
+  } catch { notice.value = '暂时无法连接服务，请稍后重试。' }
+}
+async function loadMessages() { if (!requireLogin()) return; const result = await fetch(`${apiBase}/notices`, { headers: headers() }).then(r => r.json()); if (result.code === 0) messages.value = result.data }
+async function createTicket(event: Event) {
+  if (!requireLogin() || ticketSubmitting.value) return
+  const form = new FormData(event.target as HTMLFormElement), session = token.value
+  const isHandoff = !!ticketDraft.value
+  const body = { subject: form.get('subject'), content: form.get('content'), orderId: ticketDraft.value?.orderId }
+  let payload: string
+  if (isHandoff) {
+    const transfer = { ...body, question: assistantQuestion.value || String(form.get('content')).slice(0, 1000), confirmed: true, reason: '用户核对草稿后确认转人工', evidenceSummary: form.get('evidenceSummary') || '', attemptedSolutions: form.get('attemptedSolutions') || '', messages: assistantHistory.value }
+    const normalized = JSON.stringify(transfer)
+    if (handoffRetry && handoffRetry.payload !== normalized) { notice.value = '有未确认的转接，请先点击恢复未确认转接并核对原请求，暂不创建新的转接。'; return }
+    if (!handoffRetry) handoffRetry = { payload: normalized, requestId: crypto.randomUUID() }
+    try { sessionStorage.setItem(handoffCacheKey(), JSON.stringify(handoffRetry)) }
+    catch { clearHandoffRetry(); notice.value = '无法保存转接恢复信息，请允许浏览器使用当前标签页存储后重试。'; return }
+    pendingHandoff.value = true
+    payload = JSON.stringify({ ...transfer, requestId: handoffRetry.requestId })
+  } else payload = JSON.stringify(body)
+  ticketSubmitting.value = true
+  try {
+    const response = await fetch(`${apiBase}/${isHandoff ? 'assistant/handoff' : 'tickets'}`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: payload, signal: AbortSignal.timeout(10000) })
+    const result = await response.json()
+    if (session !== token.value) return
+    if (!response.ok || result.code !== 0) { notice.value = result.message || '提交失败，请检查登录和关联订单。'; if (response.status < 500 && response.status !== 401 && isHandoff) clearHandoffRetry(); return }
+    notice.value = isHandoff ? `已转人工，工单 #${result.data.ticketId} 及对话摘要已保存。` : '工单已提交，客服会尽快处理。'
+    if (isHandoff) clearHandoffRetry(); showTicket.value = false; ticketDraft.value = null; await loadTickets()
+  } catch { if (session === token.value) notice.value = isHandoff ? '转接结果未确认，请保持内容不变并重试；将使用相同幂等键。' : '工单提交结果未确认，请先刷新工单列表核对。' }
+  finally { ticketSubmitting.value = false }
+}
+async function markRead(item: Notice) { const result = await fetch(`${apiBase}/notices/${item.id}/read`, {method:'POST',headers:headers()}).then(r=>r.json()); if(result.code===0)item.read_status=true }
+async function markChatRead(item: Chat) { if (item.receiver_id !== memberId.value || item.read_status) return; const result = await fetch(`${apiBase}/chats/${item.id}/read`, {method:'POST',headers:headers()}).then(r=>r.json()); if(result.code===0)item.read_status=true }
+async function loadAppeals() {
+  if (!requireLogin()) return
+  const session=token.value,identity=memberId.value
+  try{
+    const results=await Promise.all(['/reports/mine','/appeals/mine'].map(async path=>{
+      const response=await fetch(`${apiBase}${path}`,{headers:headers(),signal:AbortSignal.timeout(8000)})
+      return {status:response.status,ok:response.ok,body:await response.json()}
+    }))
+    if(session!==token.value||identity!==memberId.value)return
+    if(results.some(result=>result.status===401)){clearSession();notice.value='登录已失效，请重新登录。';return}
+    const failed=results.find(result=>!result.ok||result.body.code!==0)
+    if(failed)throw new Error(failed.body.message||'举报与申诉加载失败。')
+    reports.value=results[0]!.body.data;appeals.value=results[1]!.body.data
+  }catch(error){if(session===token.value&&identity===memberId.value)notice.value=error instanceof Error?error.message:'举报与申诉加载失败。'}
+}
+async function createAppeal(report: Report) {
+  if(!requireLogin() || appealSubmitting.value !== null)return
+  if(pendingAppeal(report.id)){notice.value='这条处罚已有待审申诉，请等待管理员复核。';return}
+  const reason=window.prompt(`对处理记录 #${report.id} 提出申诉：请说明异议或整改情况（最多 1000 字）。通过复核且无其他有效处罚时，已下架商品将自动恢复在售。`);if(!reason?.trim())return
+  if(reason.trim().length>1000){notice.value='申诉说明不能超过 1000 字。';return}
+  const session=token.value,identity=memberId.value
+  appealSubmitting.value=report.id
+  try{
+    const response=await fetch(`${apiBase}/appeals`,{method:'POST',headers:headers({'Content-Type':'application/json'}),body:JSON.stringify({reportId:report.id,reason:reason.trim()}),signal:AbortSignal.timeout(8000)}),result=await response.json()
+    if(session!==token.value||identity!==memberId.value)return
+    if(response.status===401){clearSession();notice.value='登录已失效，请重新登录。';return}
+    if(!response.ok||result.code!==0)throw new Error(result.message||'申诉提交失败')
+    notice.value='申诉已提交，等待管理员终审。可在“下架申诉与处理进度”查看结果；通过且无其他有效处罚时自动恢复在售。';await Promise.all([loadAppeals(),loadPenalties()])
+  }catch(error){if(session===token.value&&identity===memberId.value)notice.value=`${error instanceof Error?error.message:'申诉结果未确认'}；可刷新申诉列表核对，避免重复提交。`}
+  finally { appealSubmitting.value=null }
+}
+async function loadChats() { if (!requireLogin()) return; const result = await fetch(`${apiBase}/chats/mine`, { headers: headers() }).then(r => r.json()); if (result.code === 0) chats.value = result.data }
+function openChat(product: Product) { if (!requireLogin()) return; chatPeer.value = product; showChat.value = true; loadChats(); }
+function replyChat(item: Chat) {
+  if (!requireLogin()) return
+  const peerId = item.sender_id === memberId.value ? item.receiver_id : item.sender_id
+  chatPeer.value = { id: item.product_id, sellerId: peerId, seller: `用户 #${peerId}` }
+  showChat.value = true
+  markChatRead(item).catch(() => { notice.value = '暂时无法更新已读状态。' })
+}
+async function sendChat(event: Event) { if (!chatPeer.value || !requireLogin()) return; const form = new FormData(event.target as HTMLFormElement); const result = await fetch(`${apiBase}/chats`, { method:'POST',headers:headers({'Content-Type':'application/json'}),body:JSON.stringify({receiverId:chatPeer.value.sellerId,productId:chatPeer.value.id,content:form.get('content')}) }).then(r=>r.json()); notice.value=result.code===0?'消息已发送。':(result.message||'发送失败'); if(result.code===0){(event.target as HTMLFormElement).reset();await loadChats()} }
+async function askFaq(event: Event) {
+  assistantRequest?.abort()
+  const controller = new AbortController(); assistantRequest = controller
+  const session = token.value, form = new FormData(event.target as HTMLFormElement)
+  const timeout = window.setTimeout(() => controller.abort(), 10000)
+  faqAnswer.value = '正在查询…'
+  try {
+    const response = await fetch(`${apiBase}/assistant/ask`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ question: form.get('question') }), signal: controller.signal })
+    const result = await response.json()
+    if (session !== token.value || assistantRequest !== controller) return
+    if (response.status === 401) { clearSession(); notice.value = '登录已失效，请重新登录。'; return }
+    faqAnswer.value = response.ok && result.code === 0 ? result.data.answer : (result.message || '查询失败，请稍后重试。')
+    if (response.ok && result.code === 0) {
+      assistantQuestion.value = String(form.get('question')).slice(0, 1000)
+      assistantHistory.value = [...assistantHistory.value, { role: 'USER', content: assistantQuestion.value }, { role: 'ASSISTANT', content: String(result.data.answer).slice(0, 1000) }].slice(-12) as typeof assistantHistory.value
+    }
+    if (response.ok && result.code === 0 && result.data.draft) { ticketDraft.value = result.data.draft; handoffContext.value = { evidenceSummary: '', attemptedSolutions: '' }; showTicket.value = true }
+  } catch {
+    if (session === token.value && assistantRequest === controller) faqAnswer.value = '查询中断或超时，请重试。'
+  } finally { window.clearTimeout(timeout); if (assistantRequest === controller) assistantRequest = undefined }
+}
+onUnmounted(() => assistantRequest?.abort())
+async function auth(event: Event) { const form = new FormData(event.target as HTMLFormElement); const body: Record<string, string> = { username: String(form.get('username')), password: String(form.get('password')) }; if (authMode.value === 'register') body.nickname = String(form.get('nickname')); try { const response = await fetch(`${apiBase}/auth/${authMode.value === 'login' ? 'login' : 'register'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const result = await response.json(); if (result.code !== 0) { notice.value = result.message || '认证失败'; return } token.value = result.data.token; nickname.value = result.data.nickname; memberId.value = Number(result.data.memberId); localStorage.setItem('secondhand-token', token.value); localStorage.setItem('secondhand-nickname', nickname.value); localStorage.setItem('secondhand-member-id', String(memberId.value)); showAuth.value = false; notice.value = `欢迎回来，${nickname.value}。`; await Promise.all([loadOrders(),loadTickets(),loadMessages(),loadChats(),loadAppeals(),loadMyProducts()]) } catch { notice.value = '后端暂未启动，暂不能登录。' } }
+function changePassword() { if (requireLogin()) showPasswordChange.value = true }
+function passwordChanged() { clearSession(); notice.value = '登录密码已修改，请重新登录。' }
+async function changeNickname() { if (!requireLogin()) return; const next = window.prompt('请输入新的昵称（最多 64 个字符）', nickname.value); if (!next?.trim()) return; try { const result = await fetch(`${apiBase}/profile`, { method: 'PUT', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ nickname: next.trim() }) }).then(r => r.json()); if (result.code !== 0) { notice.value = result.message || '昵称修改失败'; return } nickname.value = result.data.nickname; localStorage.setItem('secondhand-nickname', nickname.value); notice.value = '昵称已更新。'; } catch { notice.value = '后端暂未启动，暂不能修改昵称。' } }
+async function logout() { const sessionHeaders = headers(); orderSubmission.value?.clear(); clearHandoffRetry(); clearSession(); await fetch(`${apiBase}/auth/logout`, { method: 'POST', headers: sessionHeaders }).catch(() => undefined) }
+</script>
+
+<template>
+<OrderHistory v-if="activeOrderHistory !== null && token" :key="activeOrderHistory" :api-base="apiBase" :token="token" :order-id="activeOrderHistory" @close="activeOrderHistory=null" />
+<OrderReviews v-if="activeOrderReviews && token" :key="`${token}:${activeOrderReviews.id}`" :api-base="apiBase" :token="token" :order-id="activeOrderReviews.id" :member-id="memberId" :status="activeOrderReviews.status" @close="activeOrderReviews=null" @updated="loadOrders()" />
+  <TicketChat v-if="activeTicketChat && token" :key="activeTicketChat.id" :api-base="apiBase" :token="token" :ticket-id="activeTicketChat.id" :status="activeTicketChat.status" @close="activeTicketChat=null" />
+  <div v-if="evidenceTarget" class="mask" @click.self="closeEvidence"><section class="publish-dialog"><button class="close" @click="closeEvidence">×</button><h2>私有图片凭证</h2><p>仅相关用户及有权限的工作人员可读取，最多 4 张 PNG/JPEG，每张 5 MB。</p><label v-if="evidenceTarget.canUpload">补充凭证<input type="file" accept="image/png,image/jpeg" :disabled="evidenceBusy" @change="uploadEvidence" /></label><p v-if="!evidenceUrls.length">暂无已加载凭证。</p><img v-for="url in evidenceUrls" :key="url" :src="url" alt="私有凭证" style="max-width:100%;max-height:300px;object-fit:contain" /></section></div>
+  <header ref="navigationHeader" class="topbar"><a class="brand" href="#"><span class="brand-symbol"><AppIcon name="exchange" :size="23" /></span>校园闲置<span class="brand-caption">校园好物交换站</span></a><nav aria-label="主导航"><a href="#market" :class="{ active: activeSection === 'market' }" :aria-current="activeSection === 'market' ? 'location' : undefined"><AppIcon name="market" :size="17" />逛市场</a><a href="#my-products" :class="{ active: activeSection === 'my-products' }" :aria-current="activeSection === 'my-products' ? 'location' : undefined" @click="loadMyProducts"><AppIcon name="box" :size="17" />我的发布</a><a href="#orders" :class="{ active: activeSection === 'orders' }" :aria-current="activeSection === 'orders' ? 'location' : undefined"><AppIcon name="orders" :size="17" />我的订单</a><a href="#messages" :class="{ active: activeSection === 'messages' }" :aria-current="activeSection === 'messages' ? 'location' : undefined" @click="loadMessages">消息<span v-if="unreadNoticeCount">（{{ unreadNoticeCount }}）</span></a><a href="#chats" :class="{ active: activeSection === 'chats' }" :aria-current="activeSection === 'chats' ? 'location' : undefined" @click="loadChats">私信<span v-if="unreadChatCount">（{{ unreadChatCount }}）</span></a><a href="#support" :class="{ active: activeSection === 'support' }" :aria-current="activeSection === 'support' ? 'location' : undefined" @click="loadTickets">客服</a></nav><div class="user"><template v-if="token"><span class="avatar">{{ nickname.slice(0, 1) }}</span><span>{{ nickname }}</span><button class="text-button" @click="changeNickname">改昵称</button><button class="text-button" @click="changePassword">改密码</button><button class="text-button" @click="logout">退出</button></template><button v-else class="text-button" @click="showAuth = true">登录 / 注册</button></div></header>
+  <main>
+    <MarketHero @publish="requireLogin() && (showPublish = true)" />
+    <section id="market" class="market">
+      <div class="section-head"><div><p class="eyebrow">发现好物</p><h2>发现校园好物<span class="market-count">{{ marketTotal }} 件在售</span></h2></div><label class="search"><AppIcon name="search" :size="19" /><input v-model="keyword" placeholder="搜索教材、数码、生活用品…"></label></div>
+      <div class="chips"><button v-for="category in categories" :key="category" :class="{ selected: activeCategory === category }" @click="activeCategory = category">{{ category }}</button></div>
+      <div class="market-filters"><label>最低价<input v-model.number="minPrice" min="0" type="number" placeholder="不限"></label><label>最高价<input v-model.number="maxPrice" min="0" type="number" placeholder="不限"></label><label>成色<select v-model.number="minCondition"><option :value="0">不限</option><option :value="9">九成新及以上</option><option :value="8">八成新及以上</option><option :value="7">七成新及以上</option></select></label><label>排序<select v-model="sortMode"><option value="default">默认排序</option><option value="price-asc">价格从低到高</option><option value="price-desc">价格从高到低</option></select></label><button class="secondary" @click="minPrice=null;maxPrice=null;minCondition=0;sortMode='default'">重置筛选</button></div>
+      <p v-if="notice" class="notice">{{ notice }} <button @click="notice = ''">×</button></p>
+      <div class="product-grid"><ProductCard v-for="product in visibleProducts" :key="product.id" :product="product" :image-url="productImages[product.id]?.[0]" @open="openProduct(product)" /></div>
+      <p v-if="!visibleProducts.length" class="empty">暂未找到相关商品，换个关键词试试。</p>
+      <div class="order-actions"><button :disabled="marketBusy||marketPage<=1" @click="loadProducts(marketPage-1)">上一页</button><span>第 {{ marketPage }} / {{ Math.max(1,Math.ceil(marketTotal/marketSize)) }} 页 · 共 {{ marketTotal }} 件</span><button :disabled="marketBusy||marketPage*marketSize>=marketTotal" @click="loadProducts(marketPage+1)">下一页</button><button :disabled="marketBusy" @click="loadProducts()">刷新市场</button></div>
+    </section>
+
+    <PlatformInformation :api-base="apiBase" />
+    <MemberRecovery :api-base="apiBase" :token="token" @unauthorized="clearSession" @reset="notice='密码已重置，请使用新密码登录。'" />
+    <MemberPasswordChange :api-base="apiBase" :token="token" :open="showPasswordChange" @close="showPasswordChange=false" @success="passwordChanged" @unauthorized="clearSession" />
+    <OrderSubmission ref="orderSubmission" :api-base="apiBase" :token="token" :member-id="memberId" @notice="notice=$event" @created="onOrderCreated" @unauthorized="clearSession" />
+    <section id="my-products" class="market orders">
+      <div class="section-head"><div><p class="eyebrow">发布管理</p><h2>我的发布</h2></div><button class="secondary" :disabled="myProductsBusy" @click="loadMyProducts()">刷新商品</button></div>
+      <label v-if="token">商品状态<select v-model="myProductsStatus"><option value="">全部</option><option value="ON_SALE">在售中</option><option value="LOCKED">交易锁定</option><option value="OFF_SHELF">已下架</option><option value="SOLD">已售出</option></select></label>
+      <p v-if="!token" class="empty">登录后可管理自己发布的商品。</p>
+      <div v-else class="order-list">
+<article v-for="product in myProducts" :key="product.id" class="order-card"><div><b>{{ product.title }}</b><p>商品 #{{product.id}} · ¥{{ product.price }} · {{ product.category }} · {{ product.condition }} · {{ ({ON_SALE:'在售中',LOCKED:'交易锁定',OFF_SHELF:'已下架',SOLD:'已售出'} as Record<string,string>)[product.status] || product.status }}</p><p v-if="product.status==='OFF_SHELF'">审核下架须由卖家申诉；管理员通过申诉且无其他有效处罚时自动恢复在售。自行下架或退款下架不属于处罚申诉。</p><a v-if="product.status==='OFF_SHELF'" href="#governance" @click="refreshGovernance">查看下架原因／申诉恢复上架</a></div><div v-if="product.status==='ON_SALE'" class="order-actions"><div v-for="url in productImages[product.id] || []" :key="url"><img :src="url" alt="商品图片" style="width:64px;height:64px;object-fit:cover" /><button class="text-button" @click="deleteProductImage(product,url)">移除图片</button></div><label class="secondary">上传图片<input type="file" accept="image/png,image/jpeg" @change="uploadProductImage(product,$event)" /></label><button class="secondary" @click="editProduct(product)">编辑</button><button class="danger" @click="offShelfProduct(product)">下架</button></div></article>
+        <p v-if="!myProducts.length" class="empty">暂无发布记录，去发布第一件闲置吧。</p>
+        <div class="order-actions"><button :disabled="myProductsBusy||myProductsPage<=1" @click="loadMyProducts(myProductsPage-1)">上一页</button><span>第 {{ myProductsPage }} / {{ Math.max(1,Math.ceil(myProductsTotal/myProductsSize)) }} 页 · 共 {{ myProductsTotal }} 件</span><button :disabled="myProductsBusy||myProductsPage*myProductsSize>=myProductsTotal" @click="loadMyProducts(myProductsPage+1)">下一页</button></div>
+      </div>
+    </section>
+    <section v-if="token" id="governance" class="market orders">
+      <div class="section-head"><div><p class="eyebrow">治理申诉</p><h2>下架申诉与处理进度</h2></div><button class="secondary" @click="refreshGovernance">查询处罚</button></div>
+      <p>① 卖家查看下架原因并提交申诉 → ② 管理端“申诉终审”填写复核理由、通过或驳回 → ③ 通过且无其他有效处罚时，商品自动恢复在售。</p>
+      <p>刷新本区会同步商品状态。存在多条有效处罚时，需逐条处理；抽检“通过”不能替代撤销处罚。</p>
+      <h3>我的治理处罚</h3>
+      <article v-for="item in penalties" :key="item.id" class="order-card"><div><b>{{item.source==='STAFF_CHECK'?'管理员抽检处罚':item.source==='RULE_HIT'?'规则复核处罚':'举报复核处罚'}} #{{ item.id }}</b><p>{{item.target_type==='PRODUCT'?'商品':'用户'}} #{{item.target_id}} · {{ item.review_note || item.reason }}</p><p v-if="pendingAppeal(item.id)">申诉已提交，等待管理员复核；原处理结果在复核前仍有效。</p></div><button class="secondary" :disabled="appealSubmitting!==null || pendingAppeal(item.id)" @click="createAppeal(item)">{{pendingAppeal(item.id)?'申诉待审':appealSubmitting===item.id?'提交中…':'对处理结果提出申诉'}}</button></article>
+      <p v-if="!penalties.length" class="empty">暂无已加载的有效处罚。若刚收到下架通知，请点击“查询处罚”；自行下架或退款下架不会产生处罚记录。</p>
+      <div class="section-head sub-head"><h3>申诉处理进度</h3><button class="secondary" @click="refreshGovernance">刷新申诉进度</button></div>
+      <article v-for="item in appeals" :key="`governance-appeal-${item.id}`" class="order-card"><div><b>申诉 #{{item.id}} · {{item.status}}（{{appealStatusLabel(item.status)}}）</b><p>关联处理记录 #{{item.report_id}} · {{item.reason}}</p><p v-if="item.decision_note">终审说明：{{item.decision_note}}</p><p v-if="item.status==='APPROVED'">本次申诉已通过。若涉及商品下架，处罚撤销后，无其他有效处罚的已下架商品自动恢复在售；可在“我的发布”核对状态。</p><p v-else-if="item.status==='REJECTED'">本次申诉未通过，原处理结论仍有效，请查看终审说明。</p></div></article>
+      <p v-if="!appeals.length" class="empty">暂无已加载的申诉记录。</p>
+    </section>
+<section id="orders" class="market orders"><div class="section-head"><div><p class="eyebrow">交易中心</p><h2>我的订单</h2></div><button class="secondary"  :disabled="ordersBusy" @click="loadOrders()">刷新订单</button></div><div v-if="token" class="order-filters order-actions"><label>交易方向<select v-model="ordersDirection"><option value="ALL">全部交易</option><option value="BUY">我买入的</option><option value="SELL">我卖出的</option></select></label><label>订单状态<select v-model="ordersStatus"><option value="">全部状态</option><option v-for="status in orderStatuses" :key="status" :value="status">{{ status }}</option></select></label><button :disabled="ordersBusy||ordersPage<=1" @click="loadOrders(ordersPage-1)">上一页</button><span>第 {{ ordersPage }} / {{ Math.max(1,Math.ceil(ordersTotal/ordersSize)) }} 页 · 共 {{ ordersTotal }} 单</span><button :disabled="ordersBusy||ordersPage*ordersSize>=ordersTotal" @click="loadOrders(ordersPage+1)">下一页</button></div><p v-if="!token" class="empty">登录后可查看买入和卖出的订单。</p><div v-else class="order-list"><article v-for="order in orders" :key="order.id" class="order-card"><div><b>{{ order.orderNo }}</b><p>{{ order.buyerId === memberId ? '我是买家' : '我是卖家' }} · 金额 ¥{{ order.amount }} · 状态：{{ order.status }}<span v-if="order.logisticsNo"> · 物流：{{ order.logisticsNo }}</span></p></div><p v-if="order.addressSnapshot">收货快照：{{ order.addressSnapshot.recipientName }} · {{ order.addressSnapshot.phone }} · {{ order.addressSnapshot.detail }}</p><div class="order-actions"><button class="secondary" @click="viewOrderFlows(order)">交易流水</button><button class="secondary" @click="activeOrderHistory=order.id">操作历史</button><button v-if="tradeCompletionEnabled && order.status==='COMPLETED'" class="secondary" @click="activeOrderReviews=order">{{ order.reviewed?'查看双方评价':'评价交易' }}</button><button v-if="order.buyerId === memberId && order.status === 'PENDING_PAYMENT'" class="primary" @click="orderAction(order, 'pay')">模拟支付</button><button v-if="order.buyerId === memberId && order.status === 'PENDING_PAYMENT'" class="secondary" @click="orderAction(order, 'cancel')">取消订单</button><button v-if="tradeCompletionEnabled && order.sellerId === memberId && order.status === 'PAID' && order.confirmationRequired && !order.sellerConfirmed && !order.confirmationUnknown" class="primary" @click="orderAction(order, 'seller-confirm')">确认接单</button><span v-if="tradeCompletionEnabled && order.sellerId===memberId && order.status==='PAID' && order.confirmationUnknown">确认状态未能读取，请刷新后再操作。</span><button v-if="order.sellerId === memberId && order.status === 'PAID' && (!tradeCompletionEnabled || (!order.confirmationUnknown && (!order.confirmationRequired || order.sellerConfirmed)))" class="primary" @click="orderAction(order, 'ship')">确认发货</button><button v-if="order.buyerId === memberId && order.status === 'SHIPPED'" class="primary" @click="orderAction(order, 'confirm-receipt')">确认收货</button><button v-if="order.buyerId === memberId && (order.status === 'PAID' || order.status === 'SHIPPED')" class="secondary" @click="orderAction(order, 'refund')">申请退款</button></div></article><p v-if="!orders.length" class="empty">暂时没有订单。</p></div></section>
+    <section id="messages" class="market orders"><div class="section-head"><div><p class="eyebrow">站内通知</p><h2>消息中心</h2></div><button class="secondary" @click="loadMessages">刷新消息</button></div><p v-if="!token" class="empty">登录后可查看订单、退款和客服处理通知。</p><div v-else class="order-list"><article v-for="item in messages" :key="item.id" class="order-card" :class="{ unread: !item.read_status }" @click="markRead(item)"><div><b>{{ item.title }}</b><p>{{ item.content }} · {{ item.create_time ? new Date(item.create_time).toLocaleString() : '' }}</p></div><span>{{ item.read_status ? '已读' : '未读' }}</span></article><p v-if="!messages.length" class="empty">暂无通知。</p></div></section>
+<section id="chats" class="market orders"><div class="section-head"><div><p class="eyebrow">交易沟通</p><h2>我的私信</h2></div><button class="secondary" @click="loadChats">刷新私信</button></div><p v-if="!token" class="empty">登录后可在商品详情中联系卖家。</p><div v-else class="order-list"><article v-for="item in chats" :key="item.id" class="order-card" :class="{ unread: item.receiver_id === memberId && !item.read_status }" @click="markChatRead(item)"><div><b>{{ item.sender_id === item.receiver_id ? '系统消息' : `用户 #${item.sender_id}` }}</b><p>{{ item.content }} · {{ item.create_time ? new Date(item.create_time).toLocaleString() : '' }}</p></div><div class="order-actions"><span>{{ item.read_status ? '已读' : '未读' }}</span><button class="secondary" @click.stop="replyChat(item)">回复</button></div></article><p v-if="!chats.length" class="empty">暂无私信，在商品详情中可以联系卖家。</p></div></section>
+<section class="market orders"><div class="section-head"><h2>退款与售后</h2><button class="secondary" @click="loadRefunds">刷新售后</button></div><article v-for="item in refunds" :key="item.id" class="order-card"><div><b>退款 #{{ item.id }} · 订单 #{{ item.order_id }}</b><p>{{ item.reason }} · {{ item.status }}<span v-if="item.ticket_id"> · 关联工单 #{{ item.ticket_id }}</span></p></div><button class="secondary" @click="openEvidence('REFUND',item.id,item.applicant_id===memberId && ['PENDING_SELLER','UNDER_SERVICE_REVIEW','PENDING_ADMIN_DECISION'].includes(item.status))">图片凭证</button><button v-if="item.applicant_id===memberId && item.status==='PENDING_SELLER'" class="secondary" @click="requestRefundDispute(item.id)">请求客服介入</button><button class="secondary" @click="viewRefundHistory(item.id)">处理历史</button><div v-if="item.seller_id===memberId && item.status==='PENDING_SELLER'" class="order-actions"><button class="secondary" @click="respondRefund(item.id,'APPROVE')">同意退款</button><button class="secondary" @click="respondRefund(item.id,'REJECT')">拒绝并转争议</button></div></article><p v-if="!refunds.length" class="empty">点击刷新查询本人交易的售后申请。</p></section>
+<section id="support" class="market orders"><div class="section-head"><div><p class="eyebrow">交易支持</p><h2>客服工单</h2></div><button class="primary" @click="showTicket = true">提交工单</button></div><button v-if="pendingHandoff" class="secondary" @click="restoreHandoff">恢复未确认转接</button><form class="faq-box" @submit.prevent="askFaq"><label>受限客服助手（本地规则）<input name="question" required maxlength="1000" placeholder="例如：查询订单 #12 状态，或转人工"></label><button class="secondary" type="submit">获取解答</button></form><p v-if="faqAnswer" class="notice">{{ faqAnswer }}</p><p v-if="!token" class="empty">登录后可提交问题并查询处理进度。</p><div v-else class="order-list"><article v-for="item in tickets" :key="item.id" class="order-card"><div><b>{{ item.subject }}</b><p v-if="item.priority">优先级：{{priorityLabel(item.priority)}}<span v-if="Number(item.manually_adjusted)">（人工调整）</span> · {{item.suggestion_reason}}</p><p>{{ item.content }} · 状态：{{ item.status }}<span v-if="item.handling_note"> · 处理备注：{{ item.handling_note }}</span></p></div><button class="secondary" @click="activeTicketChat={id:item.id,status:item.status}">联系客服<span v-if="ticketUnread[item.id]">（{{ ticketUnread[item.id] }} 未读）</span></button><button class="secondary" @click="viewTicketHistory(item)">处理历史</button></article><p v-if="!tickets.length" class="empty">暂无工单。</p><div class="section-head sub-head"><div><p class="eyebrow">治理申诉</p><h2>我的举报记录</h2><a href="#governance" @click="refreshGovernance">查看下架申诉与处理进度</a></div><button class="secondary" @click="refreshGovernance">刷新申诉</button></div><article v-for="item in reports" :key="item.id" class="order-card"><div><b>举报 #{{ item.id }} · {{ item.status }}</b><p>{{ item.reason }}<span v-if="item.review_note"> · 复核备注：{{ item.review_note }}</span></p></div><button class="secondary" @click="openEvidence('REPORT',item.id,['SUBMITTED','REVIEWING'].includes(item.status))">图片凭证</button><button v-if="item.status === 'REJECTED'" class="secondary" :disabled="appealSubmitting!==null || pendingAppeal(item.id)" @click="createAppeal(item)">{{pendingAppeal(item.id)?'申诉待审':'提出申诉'}}</button></article></div></section>
+    <footer class="site-footer"><a class="footer-brand" href="#">校园闲置</a><span>让闲置流动，让好物延续。</span><a href="http://127.0.0.1:5174">工作人员入口</a></footer>
+  </main>
+  <div v-if="selected" class="mask" @click.self="selected = null"><aside class="detail">
+    <button class="close" @click="selected = null">×</button>
+    <div v-if="productImages[selected.id]?.length" style="display:flex;gap:8px;overflow:auto"><img v-for="url in productImages[selected.id]" :key="url" :src="url" :alt="selected.title" style="max-width:100%;max-height:280px;object-fit:contain" /></div>
+    <div v-else class="detail-cover" :class="`cover-${selected.category}`">{{ selected.category }}</div>
+    <p class="condition">{{ selected.condition }} · {{ selected.campus }} · 在售（打开详情时核对）</p>
+    <h2>{{ selected.title }}</h2><p class="detail-price">¥{{ selected.price }}</p><p class="description">{{ selected.description }}</p>
+    <div class="seller"><span class="avatar">{{ selected.seller.slice(0, 1) }}</span><span><b>{{ selected.seller }}</b><small>公开昵称，不代表身份或信用认证</small></span></div>
+    <p class="notice">交易提醒：本平台仅模拟支付和物流，请勿进行站外转账；交接前核对商品情况，保留沟通与凭证。商品状态可能变化，下单时由服务器再次校验。</p>
+    <AddressBook v-if="token" :api-base="apiBase" :token="token" @selected="selectedAddressId=$event" />
+    <div class="detail-actions"><button class="secondary" @click="openChat(selected)">联系卖家</button><button class="secondary" @click="reportProduct(selected)">举报商品</button><button class="secondary" @click="reportUser(selected)">举报卖家</button><button class="primary" @click="buyNow(selected)">立即下单</button></div>
+  </aside></div>
+  <div v-if="showPublish" class="mask" @click.self="showPublish = false"><form class="publish-dialog" @submit.prevent="publish"><button type="button" class="close" @click="showPublish = false">×</button><p class="eyebrow">发布闲置</p><h2>把闲置分享给同学</h2><label>商品标题<input name="title" required placeholder="如：九成新高数教材"></label><div class="form-row"><label>售价（元）<input name="price" required min="0.01" step="0.01" type="number"></label><label>分类<select name="category"><option>教材</option><option>数码</option><option>生活用品</option><option>运动户外</option><option>服饰鞋包</option></select></label></div><label>成色<select name="condition"><option>九成新</option><option>八成新</option><option>七成新</option></select></label><label>商品图片（最多 4 张，每张不超过 5 MB）<input name="images" type="file" accept="image/png,image/jpeg" multiple /></label><label>补充描述<textarea name="description" rows="3" placeholder="说明商品情况、交易地点等"></textarea></label><button class="primary submit" type="submit" :disabled="publishing">{{ publishing ? '发布中…' : '确认发布' }}</button></form></div>
+  <div v-if="showAuth" class="mask" @click.self="showAuth = false"><form class="publish-dialog auth-dialog" @submit.prevent="auth"><button type="button" class="close" @click="showAuth = false">×</button><p class="eyebrow">会员账户</p><h2>{{ authMode === 'login' ? '登录校园闲置' : '注册校园闲置' }}</h2><label>用户名<input name="username" required minlength="3" maxlength="32"></label><label v-if="authMode === 'register'">昵称<input name="nickname" required maxlength="64"></label><label>密码<input name="password" required minlength="6" maxlength="64" type="password"></label><button class="primary submit" type="submit">{{ authMode === 'login' ? '登录' : '注册并登录' }}</button><button type="button" class="switch-auth" @click="authMode = authMode === 'login' ? 'register' : 'login'">{{ authMode === 'login' ? '没有账户？立即注册' : '已有账户？返回登录' }}</button></form></div>
+  <div v-if="showTicket" class="mask" @click.self="showTicket = false"><form class="publish-dialog" @submit.prevent="createTicket"><button type="button" class="close" @click="showTicket = false">×</button><p class="eyebrow">客服支持</p><h2>{{ ticketDraft ? '核对草稿并转人工' : '提交客服工单' }}</h2><p v-if="ticketDraft">本地规则已整理诉求和转接摘要，尚未提交。请核对并补充证据、已尝试方案。<span v-if="ticketDraft.orderId">关联订单 #{{ ticketDraft.orderId }}</span></p><p v-if="ticketDraft?.priority">规则建议优先级：{{priorityLabel(ticketDraft.priority)}} · {{ticketDraft.priorityReason}}（提交后按实际工单保存，人工可以调整）</p><label>问题主题<input name="subject" :value="ticketDraft?.subject || ''" required maxlength="120" placeholder="如：订单状态异常"></label><label>问题详情<textarea name="content" :value="ticketDraft?.content || ''" required maxlength="1000" rows="8" placeholder="请描述遇到的问题，客服会通过站内消息回复。"></textarea></label><template v-if="ticketDraft"><label>证据摘要（可选）<input name="evidenceSummary" :value="handoffContext.evidenceSummary" maxlength="200" placeholder="例如：已保存商品描述截图"></label><label>已尝试方案（可选）<input name="attemptedSolutions" :value="handoffContext.attemptedSolutions" maxlength="200" placeholder="只填写实际尝试过的方案"></label></template><button class="primary submit" type="submit" :disabled="ticketSubmitting">{{ ticketSubmitting ? '提交中…' : '确认提交工单' }}</button></form></div>
+  <div v-if="showChat && chatPeer" class="mask" @click.self="showChat = false"><form class="publish-dialog" @submit.prevent="sendChat"><button type="button" class="close" @click="showChat = false">×</button><p class="eyebrow">交易私信</p><h2>联系 {{ chatPeer.seller }}</h2><label>消息内容<textarea name="content" required maxlength="1000" rows="4" placeholder="请礼貌说明咨询内容"></textarea></label><button class="primary submit" type="submit">发送消息</button></form></div>
+</template>

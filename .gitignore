@@ -1,0 +1,48 @@
+# Local business data, uploaded files and private backups
+/data/
+**/data/
+/backups/
+/deliverables/
+
+# Tests and local verification artifacts (excluded from this public source edition)
+/tests/
+/server/src/test/
+**/coverage/
+**/playwright-report/
+**/test-results/
+
+# Dependencies and generated build files
+**/node_modules/
+**/target/
+**/target-*/
+**/dist/
+**/.vite/
+**/*.tsbuildinfo
+
+# Local configuration; retain only explicit examples
+**/.env
+**/.env.*
+!**/.env.example
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
+**/application-secret.*
+**/mysql-windows.ini
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.jks
+
+# Logs, archives and IDE state
+*.log
+*.zip
+*.7z
+*.rar
+*.jar
+*.war
+**/.idea/
+**/.vscode/
+*.iml
+Thumbs.db
+.DS_Store

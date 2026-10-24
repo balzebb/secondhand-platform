@@ -1,0 +1,32 @@
+server:
+  port: 48080
+spring:
+  flyway:
+    enabled: true
+    target: 3
+    baseline-on-migrate: false
+    clean-disabled: true
+    validate-on-migrate: true
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+  application:
+    name: campus-secondhand
+  datasource:
+    url: ${SECONDHAND_DB_URL:jdbc:mysql://127.0.0.1:3307/campus_secondhand?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${SECONDHAND_DB_USER:secondhand_app}
+    password: ${SECONDHAND_DB_PASSWORD}
+  jackson:
+    default-property-inclusion: non_null
+market:
+  product-review-keywords: []
+  evidence-directory: ${SECONDHAND_EVIDENCE_DIRECTORY:./data/private-evidence}
+  upload-directory: ${SECONDHAND_UPLOAD_DIRECTORY:./data/product-images}
+  order-payment-timeout-minutes: 30
+  order-expiry-check-delay-ms: 60000
+springdoc:
+  api-docs:
+    path: /api/admin/openapi
+  paths-to-match: /api/**
+  paths-to-exclude: /api/admin/openapi,/api/admin/openapi.yaml

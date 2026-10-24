@@ -1,0 +1,29 @@
+.faq-box {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+  margin: 0 0 16px;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.faq-box label { display: grid; gap: 6px; flex: 1; color: #52678c; font-size: 13px; font-weight: 700; }
+.faq-box input { border: 1px solid var(--line); border-radius: 7px; padding: 9px; outline-color: var(--brand); font-weight: 400; }
+.faq-box .secondary { padding: 10px 14px; }
+@media (max-width: 800px) { .faq-box { align-items: stretch; flex-direction: column; } }
+
+#governance { scroll-margin-top: 84px; margin: 28px 0; padding: 24px; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+#governance p { line-height: 1.7; color: #52678c; overflow-wrap: anywhere; }
+#governance h3 { margin: 24px 0 12px; }
+#governance .order-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 10px 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: #f8faff; }
+#governance .order-card > div { min-width: 0; }
+#governance .order-card p { margin: 8px 0 0; }
+#governance .secondary { flex-shrink: 0; padding: 10px 14px; }
+#governance .secondary:disabled { cursor: default; opacity: .6; }
+#governance .empty { padding: 16px; text-align: left; }
+@media (max-width: 800px) {
+  #governance { padding: 16px; }
+  #governance .order-card { align-items: stretch; flex-direction: column; }
+  #governance .section-head h2 { font-size: 24px; }
+}

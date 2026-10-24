@@ -1,0 +1,18 @@
+{
+  "tables": [["sh_member_recovery","InnoDB","utf8mb4_unicode_ci"]],
+  "columns": [
+    ["sh_member_recovery","member_id","bigint","NO",null,"",null],
+    ["sh_member_recovery","verifier","char(64)","NO",null,"","ascii_bin"],
+    ["sh_member_recovery","generation","bigint","NO","1","",null],
+    ["sh_member_recovery","expires_at","datetime","NO",null,"",null],
+    ["sh_member_recovery","used_at","datetime","YES",null,"",null],
+    ["sh_member_recovery","failed_attempts","int","NO","0","",null],
+    ["sh_member_recovery","locked_until","datetime","YES",null,"",null],
+    ["sh_member_recovery","created_at","datetime","NO","CURRENT_TIMESTAMP","DEFAULT_GENERATED",null],
+    ["sh_member_recovery","updated_at","datetime","NO","CURRENT_TIMESTAMP","DEFAULT_GENERATED on update CURRENT_TIMESTAMP",null]
+  ],
+  "indexes": [
+    ["sh_member_recovery","PRIMARY",0,1,"member_id",null,"BTREE","A"],
+    ["sh_member_recovery","idx_recovery_expiry",1,1,"expires_at",null,"BTREE","A"]
+  ]
+}
