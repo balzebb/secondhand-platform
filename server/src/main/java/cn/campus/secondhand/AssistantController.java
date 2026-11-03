@@ -44,14 +44,17 @@ public class AssistantController {
                 Map<String,Object> data=new LinkedHashMap<>();
                 ((Map<?,?>)faq.get("data")).forEach((key,value)->data.put(String.valueOf(key),value));
                 if(member!=null&&"FAQ".equals(tool)&&Boolean.FALSE.equals(data.get("matched"))) {
-                    tool="createTicket";
-                } else {
+                    data.put("suggestHandoff",true);
+                    data.put("intent","FAQ");
+                    data.put("traceId",trace); data.put("mode","LOCAL_RULES");
+                    log(trace,member,"FAQ","NO_MATCH",args,request);
+                    return ok(data);
+                }
                 if(member==null&&!"FAQ".equals(tool)) data.put("answer","登录后才能查询本人业务或生成工单草稿。助手不提供其他用户的数据。");
                 data.put("intent",member==null&&!"FAQ".equals(tool)?"LOGIN_REQUIRED":"FAQ");
                 data.put("traceId",trace); data.put("mode","LOCAL_RULES");
                 log(trace,member,tool,member==null&&!"FAQ".equals(tool)?"LOGIN_REQUIRED":"SUCCESS",args,request);
                 return ok(data);
-                }
             }
             Map<String,Object> data=new LinkedHashMap<>();
             data.put("traceId",trace); data.put("mode","LOCAL_RULES"); data.put("intent",tool);

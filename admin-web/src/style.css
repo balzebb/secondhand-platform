@@ -48,6 +48,23 @@ button:hover:not(:disabled) { background: #f0f3fc; border-color: #bcc9ed; }
 .publish-dialog label { display: grid; gap: 8px; font-size: 13px; font-weight: 600; }
 .publish-dialog > p { line-height: 1.7; color: var(--muted); font-size: 13px; }
 .close { position: absolute; right: 12px; top: 10px; min-height: 34px; width: 34px; padding: 0; border: 0; background: #f4f6fb; color: var(--muted); font-size: 24px; }
+.dialog-mask { position: fixed; inset: 0; z-index: 110; display: grid; place-items: center; padding: 24px; background: #17244080; backdrop-filter: blur(4px); }
+.action-dialog { position: relative; width: min(600px,100%); max-height: calc(100dvh - 48px); overflow-y: auto; background: #fff; padding: 32px; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px #17244029; }
+.action-dialog h2 { margin: 0 0 6px; padding-right: 38px; font-size: 24px; letter-spacing: -.6px; }
+.dialog-description { margin: 0; line-height: 1.7; color: var(--muted); font-size: 13px; }
+.dialog-lines { margin: 18px 0 0; padding: 14px 16px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f8faff; border: 1px solid var(--line); border-radius: 10px; color: #43526e; font: 13px/1.75 "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+.action-dialog form { display: grid; gap: 15px; margin-top: 18px; }
+.action-dialog label { display: grid; gap: 7px; font-size: 13px; font-weight: 600; color: #3e4d68; }
+.action-dialog label small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.6; }
+.action-dialog textarea { min-height: 96px; }
+.dialog-required { color: var(--danger); margin-left: 3px; }
+.dialog-error { margin: 0; padding: 9px 12px; color: var(--danger); background: #fff4f5; border: 1px solid #f3dadd; border-radius: 8px; font-size: 12px; line-height: 1.6; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+.dialog-actions button { min-width: 88px; }
+@media (max-width: 600px) {
+  .dialog-mask { padding: 12px; }
+  .action-dialog { padding: 24px 20px; max-height: calc(100dvh - 24px); border-radius: 14px; }
+}
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .switch-auth { background: transparent; border: 0; color: var(--brand); }
 .submit { margin-top: 8px; }

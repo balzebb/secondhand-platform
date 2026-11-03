@@ -12,9 +12,13 @@ import AddressBook from './AddressBook.vue'
 import OrderHistory from './OrderHistory.vue'
 import OrderReviews from './OrderReviews.vue'
 import OrderSubmission from './OrderSubmission.vue'
+import StatusBadge from './components/StatusBadge.vue'
+import ToastStack from './components/ToastStack.vue'
+import { statusLabel } from './status'
+import { noticeTone, notify } from './toast'
 const activeOrderHistory = ref<number | null>(null)
 const activeTicketChat = ref<{ id: number; status: string } | null>(null)
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 const navigationHeader = useTemplateRef<HTMLElement>('navigationHeader')
 const { activeSection } = useSectionNavigation(['market', 'my-products', 'orders', 'messages', 'chats', 'support'], navigationHeader)
 type Product = { id: number; sellerId: number; title: string; price: number; category: string; condition: string; seller: string; campus: string; description: string; status: string }
@@ -31,6 +35,11 @@ type Appeal = { id: number; report_id: number; reason: string; status: string; d
 const categories = ['全部', '数码', '教材', '生活用品', '运动户外', '服饰鞋包']
 const activeCategory = ref('全部'), keyword = ref(''), minPrice = ref<number | null>(null), maxPrice = ref<number | null>(null), minCondition = ref(0), sortMode = ref<'default' | 'price-asc' | 'price-desc'>('default'), notice = ref(''), selected = ref<Product | null>(null), showPublish = ref(false), showAuth = ref(false), showTicket = ref(false), showChat = ref(false), authMode = ref<'login' | 'register'>('login')
 const token = ref(localStorage.getItem('secondhand-token') || ''), nickname = ref(localStorage.getItem('secondhand-nickname') || ''), memberId = ref(Number(localStorage.getItem('secondhand-member-id') || '0'))
+watch(notice, value => {
+  if (!value) return
+  notify(value, noticeTone(value))
+  notice.value = ''
+})
 const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:48080/api'
 const orderSubmission = ref<InstanceType<typeof OrderSubmission>|null>(null)
 watch(token, () => { selectedAddressId.value = null; activeOrderHistory.value = null; activeOrderReviews.value=null;tradeCompletionEnabled.value=false })
@@ -95,10 +104,24 @@ async function refreshGovernance() {
 onMounted(() => { if (token.value) void refreshGovernance() })
 watch(token, () => { if (token.value) void refreshGovernance() })
 const chatPeer = ref<{ id?: number; sellerId: number; seller: string } | null>(null)
-const faqAnswer = ref('')
+type AssistantRecord = { id: number; order_no?: string; order_id?: number; amount?: number; status: string; create_time?: string }
+type AssistantEntry = {
+  role: 'USER' | 'ASSISTANT'
+  content: string
+  at?: string
+  intent?: string
+  traceId?: string
+  matched?: boolean
+  suggestHandoff?: boolean
+  records?: AssistantRecord[]
+  loginRequired?: boolean
+  draft?: { subject: string; content: string; orderId?: number; priority?: string; priorityReason?: string }
+  feedback?: 'up' | 'down'
+}
 const ticketDraft = ref<{ subject: string; content: string; orderId?: number; priority?:string; priorityReason?:string } | null>(null)
-const assistantHistory = ref<{ role: 'USER' | 'ASSISTANT'; content: string }[]>([])
-const assistantQuestion = ref(''), ticketSubmitting = ref(false)
+const assistantHistory = ref<AssistantEntry[]>([])
+const assistantQuestion = ref(''), ticketSubmitting = ref(false), assistantBusy = ref(false)
+const assistantLog = useTemplateRef<HTMLElement>('assistantLog')
 let handoffRetry: { payload: string; requestId: string } | undefined
 const pendingHandoff = ref(false)
 const handoffContext = ref({ evidenceSummary: '', attemptedSolutions: '' })
@@ -131,7 +154,7 @@ function restoreHandoff() {
   notice.value = '已恢复未确认转接。请保持原内容并重试，以核对原请求结果。'
 }
 let assistantRequest: AbortController | undefined
-watch(token, () => { assistantRequest?.abort(); assistantRequest = undefined; faqAnswer.value = ''; ticketDraft.value = null; showTicket.value = false; assistantHistory.value = []; assistantQuestion.value = ''; loadHandoffRetry(); handoffContext.value = { evidenceSummary: '', attemptedSolutions: '' } })
+watch(token, () => { assistantRequest?.abort(); assistantRequest = undefined; assistantBusy.value = false; ticketDraft.value = null; showTicket.value = false; assistantHistory.value = []; assistantQuestion.value = ''; loadHandoffRetry(); handoffContext.value = { evidenceSummary: '', attemptedSolutions: '' } })
 watch(showTicket, (open) => { if (!open) ticketDraft.value = null })
 const evidenceTarget = ref<{ kind: 'REPORT' | 'REFUND'; id: number; canUpload: boolean } | null>(null)
 const evidenceUrls = ref<string[]>([]), evidenceBusy = ref(false)
@@ -528,26 +551,99 @@ function replyChat(item: Chat) {
   markChatRead(item).catch(() => { notice.value = '暂时无法更新已读状态。' })
 }
 async function sendChat(event: Event) { if (!chatPeer.value || !requireLogin()) return; const form = new FormData(event.target as HTMLFormElement); const result = await fetch(`${apiBase}/chats`, { method:'POST',headers:headers({'Content-Type':'application/json'}),body:JSON.stringify({receiverId:chatPeer.value.sellerId,productId:chatPeer.value.id,content:form.get('content')}) }).then(r=>r.json()); notice.value=result.code===0?'消息已发送。':(result.message||'发送失败'); if(result.code===0){(event.target as HTMLFormElement).reset();await loadChats()} }
-async function askFaq(event: Event) {
+function scrollAssistant() {
+  nextTick(() => {
+    const log = assistantLog.value
+    if (log) log.scrollTop = log.scrollHeight
+  })
+}
+function pushAssistant(entry: AssistantEntry) {
+  assistantHistory.value = [...assistantHistory.value, entry].slice(-12)
+  scrollAssistant()
+}
+function assistantEntry(content: string, extra: Partial<AssistantEntry> = {}): AssistantEntry {
+  return { role: 'ASSISTANT', content: content.slice(0, 2000), at: new Date().toISOString(), ...extra }
+}
+async function askAssistant(question: string, tool?: string, recordUser = true) {
+  const text = question.trim()
+  if (!text || assistantBusy.value) return
   assistantRequest?.abort()
   const controller = new AbortController(); assistantRequest = controller
-  const session = token.value, form = new FormData(event.target as HTMLFormElement)
+  const session = token.value
   const timeout = window.setTimeout(() => controller.abort(), 10000)
-  faqAnswer.value = '正在查询…'
+  assistantBusy.value = true
+  if (recordUser) pushAssistant({ role: 'USER', content: text, at: new Date().toISOString() })
   try {
-    const response = await fetch(`${apiBase}/assistant/ask`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ question: form.get('question') }), signal: controller.signal })
+    const body: Record<string, string> = { question: text }
+    if (tool) body.tool = tool
+    const response = await fetch(`${apiBase}/assistant/ask`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: controller.signal })
     const result = await response.json()
     if (session !== token.value || assistantRequest !== controller) return
     if (response.status === 401) { clearSession(); notice.value = '登录已失效，请重新登录。'; return }
-    faqAnswer.value = response.ok && result.code === 0 ? result.data.answer : (result.message || '查询失败，请稍后重试。')
-    if (response.ok && result.code === 0) {
-      assistantQuestion.value = String(form.get('question')).slice(0, 1000)
-      assistantHistory.value = [...assistantHistory.value, { role: 'USER', content: assistantQuestion.value }, { role: 'ASSISTANT', content: String(result.data.answer).slice(0, 1000) }].slice(-12) as typeof assistantHistory.value
+    if (!response.ok || result.code !== 0) {
+      pushAssistant(assistantEntry(result.message || '查询失败，请稍后重试。', { intent: 'ERROR' }))
+      return
     }
-    if (response.ok && result.code === 0 && result.data.draft) { ticketDraft.value = result.data.draft; handoffContext.value = { evidenceSummary: '', attemptedSolutions: '' }; showTicket.value = true }
+    const data = result.data || {}
+    pushAssistant(assistantEntry(String(data.answer || '已收到你的问题。'), {
+      intent: data.intent ? String(data.intent) : undefined,
+      traceId: data.traceId ? String(data.traceId) : (response.headers.get('X-Trace-Id') || undefined),
+      matched: typeof data.matched === 'boolean' ? data.matched : undefined,
+      suggestHandoff: data.suggestHandoff === true,
+      records: Array.isArray(data.records) ? data.records as AssistantRecord[] : undefined,
+      loginRequired: data.intent === 'LOGIN_REQUIRED',
+      draft: data.draft as AssistantEntry['draft'],
+    }))
+    if (data.draft) {
+      ticketDraft.value = data.draft
+      handoffContext.value = { evidenceSummary: '', attemptedSolutions: '' }
+      showTicket.value = true
+    }
   } catch {
-    if (session === token.value && assistantRequest === controller) faqAnswer.value = '查询中断或超时，请重试。'
-  } finally { window.clearTimeout(timeout); if (assistantRequest === controller) assistantRequest = undefined }
+    if (session === token.value && assistantRequest === controller) pushAssistant(assistantEntry('查询中断或超时，请重试。', { intent: 'ERROR' }))
+  } finally {
+    window.clearTimeout(timeout)
+    if (assistantRequest === controller) { assistantRequest = undefined; assistantBusy.value = false }
+  }
+}
+function askFaq(event: Event) {
+  event.preventDefault()
+  const question = assistantQuestion.value.trim()
+  if (!question || assistantBusy.value) return
+  assistantQuestion.value = ''
+  void askAssistant(question)
+}
+function quickAsk(question: string) {
+  if (assistantBusy.value) return
+  void askAssistant(question)
+}
+function questionBefore(entry: AssistantEntry) {
+  const index = assistantHistory.value.indexOf(entry)
+  for (let cursor = index - 1; cursor >= 0; cursor--) {
+    if (assistantHistory.value[cursor].role === 'USER') return assistantHistory.value[cursor].content
+  }
+  return assistantQuestion.value
+}
+async function escalateEntry(entry: AssistantEntry) {
+  if (assistantBusy.value) return
+  if (!token.value) { showAuth.value = true; notice.value = '请先登录后再转人工。'; return }
+  await askAssistant(questionBefore(entry), 'createTicket', false)
+}
+function canGiveFeedback(entry: AssistantEntry) {
+  return entry.role === 'ASSISTANT' && ['FAQ', 'queryMyOrder', 'queryMyRefund'].includes(entry.intent || '')
+}
+function markAssistantFeedback(entry: AssistantEntry, value: 'up' | 'down') {
+  entry.feedback = value
+  if (value === 'up') { notice.value = '已记录：这个问题已解决。'; return }
+  void escalateEntry(entry)
+}
+function openTicketForm() {
+  if (!requireLogin()) return
+  ticketDraft.value = null
+  showTicket.value = true
+}
+function goLogin() {
+  showAuth.value = true
 }
 onUnmounted(() => assistantRequest?.abort())
 async function auth(event: Event) { const form = new FormData(event.target as HTMLFormElement); const body: Record<string, string> = { username: String(form.get('username')), password: String(form.get('password')) }; if (authMode.value === 'register') body.nickname = String(form.get('nickname')); try { const response = await fetch(`${apiBase}/auth/${authMode.value === 'login' ? 'login' : 'register'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const result = await response.json(); if (result.code !== 0) { notice.value = result.message || '认证失败'; return } token.value = result.data.token; nickname.value = result.data.nickname; memberId.value = Number(result.data.memberId); localStorage.setItem('secondhand-token', token.value); localStorage.setItem('secondhand-nickname', nickname.value); localStorage.setItem('secondhand-member-id', String(memberId.value)); showAuth.value = false; notice.value = `欢迎回来，${nickname.value}。`; await Promise.all([loadOrders(),loadTickets(),loadMessages(),loadChats(),loadAppeals(),loadMyProducts()]) } catch { notice.value = '后端暂未启动，暂不能登录。' } }
@@ -561,6 +657,7 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
 <OrderHistory v-if="activeOrderHistory !== null && token" :key="activeOrderHistory" :api-base="apiBase" :token="token" :order-id="activeOrderHistory" @close="activeOrderHistory=null" />
 <OrderReviews v-if="activeOrderReviews && token" :key="`${token}:${activeOrderReviews.id}`" :api-base="apiBase" :token="token" :order-id="activeOrderReviews.id" :member-id="memberId" :status="activeOrderReviews.status" @close="activeOrderReviews=null" @updated="loadOrders()" />
   <TicketChat v-if="activeTicketChat && token" :key="activeTicketChat.id" :api-base="apiBase" :token="token" :ticket-id="activeTicketChat.id" :status="activeTicketChat.status" @close="activeTicketChat=null" />
+  <ToastStack />
   <div v-if="evidenceTarget" class="mask" @click.self="closeEvidence"><section class="publish-dialog"><button class="close" @click="closeEvidence">×</button><h2>私有图片凭证</h2><p>仅相关用户及有权限的工作人员可读取，最多 4 张 PNG/JPEG，每张 5 MB。</p><label v-if="evidenceTarget.canUpload">补充凭证<input type="file" accept="image/png,image/jpeg" :disabled="evidenceBusy" @change="uploadEvidence" /></label><p v-if="!evidenceUrls.length">暂无已加载凭证。</p><img v-for="url in evidenceUrls" :key="url" :src="url" alt="私有凭证" style="max-width:100%;max-height:300px;object-fit:contain" /></section></div>
   <header ref="navigationHeader" class="topbar"><a class="brand" href="#"><span class="brand-symbol"><AppIcon name="exchange" :size="23" /></span>校园闲置<span class="brand-caption">校园好物交换站</span></a><nav aria-label="主导航"><a href="#market" :class="{ active: activeSection === 'market' }" :aria-current="activeSection === 'market' ? 'location' : undefined"><AppIcon name="market" :size="17" />逛市场</a><a href="#my-products" :class="{ active: activeSection === 'my-products' }" :aria-current="activeSection === 'my-products' ? 'location' : undefined" @click="loadMyProducts"><AppIcon name="box" :size="17" />我的发布</a><a href="#orders" :class="{ active: activeSection === 'orders' }" :aria-current="activeSection === 'orders' ? 'location' : undefined"><AppIcon name="orders" :size="17" />我的订单</a><a href="#messages" :class="{ active: activeSection === 'messages' }" :aria-current="activeSection === 'messages' ? 'location' : undefined" @click="loadMessages">消息<span v-if="unreadNoticeCount">（{{ unreadNoticeCount }}）</span></a><a href="#chats" :class="{ active: activeSection === 'chats' }" :aria-current="activeSection === 'chats' ? 'location' : undefined" @click="loadChats">私信<span v-if="unreadChatCount">（{{ unreadChatCount }}）</span></a><a href="#support" :class="{ active: activeSection === 'support' }" :aria-current="activeSection === 'support' ? 'location' : undefined" @click="loadTickets">客服</a></nav><div class="user"><template v-if="token"><span class="avatar">{{ nickname.slice(0, 1) }}</span><span>{{ nickname }}</span><button class="text-button" @click="changeNickname">改昵称</button><button class="text-button" @click="changePassword">改密码</button><button class="text-button" @click="logout">退出</button></template><button v-else class="text-button" @click="showAuth = true">登录 / 注册</button></div></header>
   <main>
@@ -569,7 +666,6 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
       <div class="section-head"><div><p class="eyebrow">发现好物</p><h2>发现校园好物<span class="market-count">{{ marketTotal }} 件在售</span></h2></div><label class="search"><AppIcon name="search" :size="19" /><input v-model="keyword" placeholder="搜索教材、数码、生活用品…"></label></div>
       <div class="chips"><button v-for="category in categories" :key="category" :class="{ selected: activeCategory === category }" @click="activeCategory = category">{{ category }}</button></div>
       <div class="market-filters"><label>最低价<input v-model.number="minPrice" min="0" type="number" placeholder="不限"></label><label>最高价<input v-model.number="maxPrice" min="0" type="number" placeholder="不限"></label><label>成色<select v-model.number="minCondition"><option :value="0">不限</option><option :value="9">九成新及以上</option><option :value="8">八成新及以上</option><option :value="7">七成新及以上</option></select></label><label>排序<select v-model="sortMode"><option value="default">默认排序</option><option value="price-asc">价格从低到高</option><option value="price-desc">价格从高到低</option></select></label><button class="secondary" @click="minPrice=null;maxPrice=null;minCondition=0;sortMode='default'">重置筛选</button></div>
-      <p v-if="notice" class="notice">{{ notice }} <button @click="notice = ''">×</button></p>
       <div class="product-grid"><ProductCard v-for="product in visibleProducts" :key="product.id" :product="product" :image-url="productImages[product.id]?.[0]" @open="openProduct(product)" /></div>
       <p v-if="!visibleProducts.length" class="empty">暂未找到相关商品，换个关键词试试。</p>
       <div class="order-actions"><button :disabled="marketBusy||marketPage<=1" @click="loadProducts(marketPage-1)">上一页</button><span>第 {{ marketPage }} / {{ Math.max(1,Math.ceil(marketTotal/marketSize)) }} 页 · 共 {{ marketTotal }} 件</span><button :disabled="marketBusy||marketPage*marketSize>=marketTotal" @click="loadProducts(marketPage+1)">下一页</button><button :disabled="marketBusy" @click="loadProducts()">刷新市场</button></div>
@@ -584,7 +680,7 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
       <label v-if="token">商品状态<select v-model="myProductsStatus"><option value="">全部</option><option value="ON_SALE">在售中</option><option value="LOCKED">交易锁定</option><option value="OFF_SHELF">已下架</option><option value="SOLD">已售出</option></select></label>
       <p v-if="!token" class="empty">登录后可管理自己发布的商品。</p>
       <div v-else class="order-list">
-<article v-for="product in myProducts" :key="product.id" class="order-card"><div><b>{{ product.title }}</b><p>商品 #{{product.id}} · ¥{{ product.price }} · {{ product.category }} · {{ product.condition }} · {{ ({ON_SALE:'在售中',LOCKED:'交易锁定',OFF_SHELF:'已下架',SOLD:'已售出'} as Record<string,string>)[product.status] || product.status }}</p><p v-if="product.status==='OFF_SHELF'">审核下架须由卖家申诉；管理员通过申诉且无其他有效处罚时自动恢复在售。自行下架或退款下架不属于处罚申诉。</p><a v-if="product.status==='OFF_SHELF'" href="#governance" @click="refreshGovernance">查看下架原因／申诉恢复上架</a></div><div v-if="product.status==='ON_SALE'" class="order-actions"><div v-for="url in productImages[product.id] || []" :key="url"><img :src="url" alt="商品图片" style="width:64px;height:64px;object-fit:cover" /><button class="text-button" @click="deleteProductImage(product,url)">移除图片</button></div><label class="secondary">上传图片<input type="file" accept="image/png,image/jpeg" @change="uploadProductImage(product,$event)" /></label><button class="secondary" @click="editProduct(product)">编辑</button><button class="danger" @click="offShelfProduct(product)">下架</button></div></article>
+<article v-for="product in myProducts" :key="product.id" class="order-card"><div><b>{{ product.title }}</b><p>商品 #{{product.id}} · ¥{{ product.price }} · {{ product.category }} · {{ product.condition }} · <StatusBadge :status="product.status" /></p><p v-if="product.status==='OFF_SHELF'">审核下架须由卖家申诉；管理员通过申诉且无其他有效处罚时自动恢复在售。自行下架或退款下架不属于处罚申诉。</p><a v-if="product.status==='OFF_SHELF'" href="#governance" @click="refreshGovernance">查看下架原因／申诉恢复上架</a></div><div v-if="product.status==='ON_SALE'" class="order-actions"><div v-for="url in productImages[product.id] || []" :key="url"><img :src="url" alt="商品图片" style="width:64px;height:64px;object-fit:cover" /><button class="text-button" @click="deleteProductImage(product,url)">移除图片</button></div><label class="secondary">上传图片<input type="file" accept="image/png,image/jpeg" @change="uploadProductImage(product,$event)" /></label><button class="secondary" @click="editProduct(product)">编辑</button><button class="danger" @click="offShelfProduct(product)">下架</button></div></article>
         <p v-if="!myProducts.length" class="empty">暂无发布记录，去发布第一件闲置吧。</p>
         <div class="order-actions"><button :disabled="myProductsBusy||myProductsPage<=1" @click="loadMyProducts(myProductsPage-1)">上一页</button><span>第 {{ myProductsPage }} / {{ Math.max(1,Math.ceil(myProductsTotal/myProductsSize)) }} 页 · 共 {{ myProductsTotal }} 件</span><button :disabled="myProductsBusy||myProductsPage*myProductsSize>=myProductsTotal" @click="loadMyProducts(myProductsPage+1)">下一页</button></div>
       </div>
@@ -600,11 +696,66 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
       <article v-for="item in appeals" :key="`governance-appeal-${item.id}`" class="order-card"><div><b>申诉 #{{item.id}} · {{item.status}}（{{appealStatusLabel(item.status)}}）</b><p>关联处理记录 #{{item.report_id}} · {{item.reason}}</p><p v-if="item.decision_note">终审说明：{{item.decision_note}}</p><p v-if="item.status==='APPROVED'">本次申诉已通过。若涉及商品下架，处罚撤销后，无其他有效处罚的已下架商品自动恢复在售；可在“我的发布”核对状态。</p><p v-else-if="item.status==='REJECTED'">本次申诉未通过，原处理结论仍有效，请查看终审说明。</p></div></article>
       <p v-if="!appeals.length" class="empty">暂无已加载的申诉记录。</p>
     </section>
-<section id="orders" class="market orders"><div class="section-head"><div><p class="eyebrow">交易中心</p><h2>我的订单</h2></div><button class="secondary"  :disabled="ordersBusy" @click="loadOrders()">刷新订单</button></div><div v-if="token" class="order-filters order-actions"><label>交易方向<select v-model="ordersDirection"><option value="ALL">全部交易</option><option value="BUY">我买入的</option><option value="SELL">我卖出的</option></select></label><label>订单状态<select v-model="ordersStatus"><option value="">全部状态</option><option v-for="status in orderStatuses" :key="status" :value="status">{{ status }}</option></select></label><button :disabled="ordersBusy||ordersPage<=1" @click="loadOrders(ordersPage-1)">上一页</button><span>第 {{ ordersPage }} / {{ Math.max(1,Math.ceil(ordersTotal/ordersSize)) }} 页 · 共 {{ ordersTotal }} 单</span><button :disabled="ordersBusy||ordersPage*ordersSize>=ordersTotal" @click="loadOrders(ordersPage+1)">下一页</button></div><p v-if="!token" class="empty">登录后可查看买入和卖出的订单。</p><div v-else class="order-list"><article v-for="order in orders" :key="order.id" class="order-card"><div><b>{{ order.orderNo }}</b><p>{{ order.buyerId === memberId ? '我是买家' : '我是卖家' }} · 金额 ¥{{ order.amount }} · 状态：{{ order.status }}<span v-if="order.logisticsNo"> · 物流：{{ order.logisticsNo }}</span></p></div><p v-if="order.addressSnapshot">收货快照：{{ order.addressSnapshot.recipientName }} · {{ order.addressSnapshot.phone }} · {{ order.addressSnapshot.detail }}</p><div class="order-actions"><button class="secondary" @click="viewOrderFlows(order)">交易流水</button><button class="secondary" @click="activeOrderHistory=order.id">操作历史</button><button v-if="tradeCompletionEnabled && order.status==='COMPLETED'" class="secondary" @click="activeOrderReviews=order">{{ order.reviewed?'查看双方评价':'评价交易' }}</button><button v-if="order.buyerId === memberId && order.status === 'PENDING_PAYMENT'" class="primary" @click="orderAction(order, 'pay')">模拟支付</button><button v-if="order.buyerId === memberId && order.status === 'PENDING_PAYMENT'" class="secondary" @click="orderAction(order, 'cancel')">取消订单</button><button v-if="tradeCompletionEnabled && order.sellerId === memberId && order.status === 'PAID' && order.confirmationRequired && !order.sellerConfirmed && !order.confirmationUnknown" class="primary" @click="orderAction(order, 'seller-confirm')">确认接单</button><span v-if="tradeCompletionEnabled && order.sellerId===memberId && order.status==='PAID' && order.confirmationUnknown">确认状态未能读取，请刷新后再操作。</span><button v-if="order.sellerId === memberId && order.status === 'PAID' && (!tradeCompletionEnabled || (!order.confirmationUnknown && (!order.confirmationRequired || order.sellerConfirmed)))" class="primary" @click="orderAction(order, 'ship')">确认发货</button><button v-if="order.buyerId === memberId && order.status === 'SHIPPED'" class="primary" @click="orderAction(order, 'confirm-receipt')">确认收货</button><button v-if="order.buyerId === memberId && (order.status === 'PAID' || order.status === 'SHIPPED')" class="secondary" @click="orderAction(order, 'refund')">申请退款</button></div></article><p v-if="!orders.length" class="empty">暂时没有订单。</p></div></section>
+<section id="orders" class="market orders"><div class="section-head"><div><p class="eyebrow">交易中心</p><h2>我的订单</h2></div><button class="secondary"  :disabled="ordersBusy" @click="loadOrders()">刷新订单</button></div><div v-if="token" class="order-filters order-actions"><label>交易方向<select v-model="ordersDirection"><option value="ALL">全部交易</option><option value="BUY">我买入的</option><option value="SELL">我卖出的</option></select></label><label>订单状态<select v-model="ordersStatus"><option value="">全部状态</option><option v-for="status in orderStatuses" :key="status" :value="status">{{ statusLabel(status) }}</option></select></label><button :disabled="ordersBusy||ordersPage<=1" @click="loadOrders(ordersPage-1)">上一页</button><span>第 {{ ordersPage }} / {{ Math.max(1,Math.ceil(ordersTotal/ordersSize)) }} 页 · 共 {{ ordersTotal }} 单</span><button :disabled="ordersBusy||ordersPage*ordersSize>=ordersTotal" @click="loadOrders(ordersPage+1)">下一页</button></div><p v-if="!token" class="empty">登录后可查看买入和卖出的订单。</p><div v-else class="order-list"><article v-for="order in orders" :key="order.id" class="order-card"><div><b>{{ order.orderNo }}</b><p>{{ order.buyerId === memberId ? '我是买家' : '我是卖家' }} · 金额 ¥{{ order.amount }} · 状态：<StatusBadge :status="order.status" /><span v-if="order.logisticsNo"> · 物流：{{ order.logisticsNo }}</span></p></div><p v-if="order.addressSnapshot">收货快照：{{ order.addressSnapshot.recipientName }} · {{ order.addressSnapshot.phone }} · {{ order.addressSnapshot.detail }}</p><div class="order-actions"><button class="secondary" @click="viewOrderFlows(order)">交易流水</button><button class="secondary" @click="activeOrderHistory=order.id">操作历史</button><button v-if="tradeCompletionEnabled && order.status==='COMPLETED'" class="secondary" @click="activeOrderReviews=order">{{ order.reviewed?'查看双方评价':'评价交易' }}</button><button v-if="order.buyerId === memberId && order.status === 'PENDING_PAYMENT'" class="primary" @click="orderAction(order, 'pay')">模拟支付</button><button v-if="order.buyerId === memberId && order.status === 'PENDING_PAYMENT'" class="secondary" @click="orderAction(order, 'cancel')">取消订单</button><button v-if="tradeCompletionEnabled && order.sellerId === memberId && order.status === 'PAID' && order.confirmationRequired && !order.sellerConfirmed && !order.confirmationUnknown" class="primary" @click="orderAction(order, 'seller-confirm')">确认接单</button><span v-if="tradeCompletionEnabled && order.sellerId===memberId && order.status==='PAID' && order.confirmationUnknown">确认状态未能读取，请刷新后再操作。</span><button v-if="order.sellerId === memberId && order.status === 'PAID' && (!tradeCompletionEnabled || (!order.confirmationUnknown && (!order.confirmationRequired || order.sellerConfirmed)))" class="primary" @click="orderAction(order, 'ship')">确认发货</button><button v-if="order.buyerId === memberId && order.status === 'SHIPPED'" class="primary" @click="orderAction(order, 'confirm-receipt')">确认收货</button><button v-if="order.buyerId === memberId && (order.status === 'PAID' || order.status === 'SHIPPED')" class="secondary" @click="orderAction(order, 'refund')">申请退款</button></div></article><p v-if="!orders.length" class="empty">暂时没有订单。</p></div></section>
     <section id="messages" class="market orders"><div class="section-head"><div><p class="eyebrow">站内通知</p><h2>消息中心</h2></div><button class="secondary" @click="loadMessages">刷新消息</button></div><p v-if="!token" class="empty">登录后可查看订单、退款和客服处理通知。</p><div v-else class="order-list"><article v-for="item in messages" :key="item.id" class="order-card" :class="{ unread: !item.read_status }" @click="markRead(item)"><div><b>{{ item.title }}</b><p>{{ item.content }} · {{ item.create_time ? new Date(item.create_time).toLocaleString() : '' }}</p></div><span>{{ item.read_status ? '已读' : '未读' }}</span></article><p v-if="!messages.length" class="empty">暂无通知。</p></div></section>
 <section id="chats" class="market orders"><div class="section-head"><div><p class="eyebrow">交易沟通</p><h2>我的私信</h2></div><button class="secondary" @click="loadChats">刷新私信</button></div><p v-if="!token" class="empty">登录后可在商品详情中联系卖家。</p><div v-else class="order-list"><article v-for="item in chats" :key="item.id" class="order-card" :class="{ unread: item.receiver_id === memberId && !item.read_status }" @click="markChatRead(item)"><div><b>{{ item.sender_id === item.receiver_id ? '系统消息' : `用户 #${item.sender_id}` }}</b><p>{{ item.content }} · {{ item.create_time ? new Date(item.create_time).toLocaleString() : '' }}</p></div><div class="order-actions"><span>{{ item.read_status ? '已读' : '未读' }}</span><button class="secondary" @click.stop="replyChat(item)">回复</button></div></article><p v-if="!chats.length" class="empty">暂无私信，在商品详情中可以联系卖家。</p></div></section>
-<section class="market orders"><div class="section-head"><h2>退款与售后</h2><button class="secondary" @click="loadRefunds">刷新售后</button></div><article v-for="item in refunds" :key="item.id" class="order-card"><div><b>退款 #{{ item.id }} · 订单 #{{ item.order_id }}</b><p>{{ item.reason }} · {{ item.status }}<span v-if="item.ticket_id"> · 关联工单 #{{ item.ticket_id }}</span></p></div><button class="secondary" @click="openEvidence('REFUND',item.id,item.applicant_id===memberId && ['PENDING_SELLER','UNDER_SERVICE_REVIEW','PENDING_ADMIN_DECISION'].includes(item.status))">图片凭证</button><button v-if="item.applicant_id===memberId && item.status==='PENDING_SELLER'" class="secondary" @click="requestRefundDispute(item.id)">请求客服介入</button><button class="secondary" @click="viewRefundHistory(item.id)">处理历史</button><div v-if="item.seller_id===memberId && item.status==='PENDING_SELLER'" class="order-actions"><button class="secondary" @click="respondRefund(item.id,'APPROVE')">同意退款</button><button class="secondary" @click="respondRefund(item.id,'REJECT')">拒绝并转争议</button></div></article><p v-if="!refunds.length" class="empty">点击刷新查询本人交易的售后申请。</p></section>
-<section id="support" class="market orders"><div class="section-head"><div><p class="eyebrow">交易支持</p><h2>客服工单</h2></div><button class="primary" @click="showTicket = true">提交工单</button></div><button v-if="pendingHandoff" class="secondary" @click="restoreHandoff">恢复未确认转接</button><form class="faq-box" @submit.prevent="askFaq"><label>受限客服助手（本地规则）<input name="question" required maxlength="1000" placeholder="例如：查询订单 #12 状态，或转人工"></label><button class="secondary" type="submit">获取解答</button></form><p v-if="faqAnswer" class="notice">{{ faqAnswer }}</p><p v-if="!token" class="empty">登录后可提交问题并查询处理进度。</p><div v-else class="order-list"><article v-for="item in tickets" :key="item.id" class="order-card"><div><b>{{ item.subject }}</b><p v-if="item.priority">优先级：{{priorityLabel(item.priority)}}<span v-if="Number(item.manually_adjusted)">（人工调整）</span> · {{item.suggestion_reason}}</p><p>{{ item.content }} · 状态：{{ item.status }}<span v-if="item.handling_note"> · 处理备注：{{ item.handling_note }}</span></p></div><button class="secondary" @click="activeTicketChat={id:item.id,status:item.status}">联系客服<span v-if="ticketUnread[item.id]">（{{ ticketUnread[item.id] }} 未读）</span></button><button class="secondary" @click="viewTicketHistory(item)">处理历史</button></article><p v-if="!tickets.length" class="empty">暂无工单。</p><div class="section-head sub-head"><div><p class="eyebrow">治理申诉</p><h2>我的举报记录</h2><a href="#governance" @click="refreshGovernance">查看下架申诉与处理进度</a></div><button class="secondary" @click="refreshGovernance">刷新申诉</button></div><article v-for="item in reports" :key="item.id" class="order-card"><div><b>举报 #{{ item.id }} · {{ item.status }}</b><p>{{ item.reason }}<span v-if="item.review_note"> · 复核备注：{{ item.review_note }}</span></p></div><button class="secondary" @click="openEvidence('REPORT',item.id,['SUBMITTED','REVIEWING'].includes(item.status))">图片凭证</button><button v-if="item.status === 'REJECTED'" class="secondary" :disabled="appealSubmitting!==null || pendingAppeal(item.id)" @click="createAppeal(item)">{{pendingAppeal(item.id)?'申诉待审':'提出申诉'}}</button></article></div></section>
+<section id="refunds" class="market orders"><div class="section-head"><h2>退款与售后</h2><button class="secondary" @click="loadRefunds">刷新售后</button></div><article v-for="item in refunds" :key="item.id" class="order-card"><div><b>退款 #{{ item.id }} · 订单 #{{ item.order_id }}</b><p>{{ item.reason }} · <StatusBadge :status="item.status" /><span v-if="item.ticket_id"> · 关联工单 #{{ item.ticket_id }}</span></p></div><button class="secondary" @click="openEvidence('REFUND',item.id,item.applicant_id===memberId && ['PENDING_SELLER','UNDER_SERVICE_REVIEW','PENDING_ADMIN_DECISION'].includes(item.status))">图片凭证</button><button v-if="item.applicant_id===memberId && item.status==='PENDING_SELLER'" class="secondary" @click="requestRefundDispute(item.id)">请求客服介入</button><button class="secondary" @click="viewRefundHistory(item.id)">处理历史</button><div v-if="item.seller_id===memberId && item.status==='PENDING_SELLER'" class="order-actions"><button class="secondary" @click="respondRefund(item.id,'APPROVE')">同意退款</button><button class="secondary" @click="respondRefund(item.id,'REJECT')">拒绝并转争议</button></div></article><p v-if="!refunds.length" class="empty">点击刷新查询本人交易的售后申请。</p></section>
+<section id="support" class="market orders"><div class="section-head"><div><p class="eyebrow">交易支持</p><h2>客服工单</h2></div><button class="primary" @click="openTicketForm">提交工单</button></div><button v-if="pendingHandoff" class="secondary" @click="restoreHandoff">恢复未确认转接</button>
+  <section class="assistant-panel" aria-label="受限客服助手">
+    <div class="assistant-head">
+      <div><p class="eyebrow">受限客服助手</p><h3>先问助手，复杂问题再转人工</h3></div>
+      <span class="assistant-mode">本地规则 · 不调用外部模型</span>
+    </div>
+    <div ref="assistantLog" class="assistant-log" aria-live="polite">
+      <div v-if="!assistantHistory.length" class="assistant-welcome">
+        <p>我可以查询你的订单和退款进度、回答常见规则，也可以帮你整理转人工草稿。</p>
+        <p class="assistant-disclaimer">助手不会审批、支付、处罚或读取他人数据；所有写操作都需要你确认。</p>
+      </div>
+      <article v-for="(item, index) in assistantHistory" :key="`${item.at || ''}-${index}`" class="assistant-row" :class="item.role === 'USER' ? 'from-user' : 'from-assistant'">
+        <div class="assistant-bubble">
+          <p>{{ item.content }}</p>
+          <div v-if="item.records?.length" class="assistant-records">
+            <a v-for="record in item.records" :key="`${item.intent}-${record.id}`" class="assistant-record" :href="item.intent === 'queryMyOrder' ? '#orders' : '#refunds'">
+              <span class="assistant-record-title">
+                {{ item.intent === 'queryMyOrder' ? `订单 #${record.id}` : `退款 #${record.id}` }}
+                <small v-if="record.order_no">{{ record.order_no }}</small>
+                <small v-else-if="record.order_id">关联订单 #{{ record.order_id }}</small>
+              </span>
+              <StatusBadge :status="record.status" />
+              <span v-if="record.amount != null" class="assistant-record-amount">¥{{ record.amount }}</span>
+              <small v-if="record.create_time">{{ new Date(record.create_time).toLocaleString() }}</small>
+            </a>
+          </div>
+          <div v-if="item.loginRequired" class="assistant-inline-actions">
+            <button class="primary" type="button" @click="goLogin">去登录</button>
+          </div>
+          <div v-else-if="item.suggestHandoff" class="assistant-inline-actions">
+            <button class="primary" type="button" @click="openTicketForm">提交工单</button>
+            <button class="secondary" type="button" :disabled="assistantBusy" @click="escalateEntry(item)">转人工</button>
+          </div>
+          <div v-else-if="canGiveFeedback(item)" class="assistant-feedback">
+            <span v-if="item.feedback">{{ item.feedback === 'up' ? '已标记为已解决' : '已为你整理转人工' }}</span>
+            <template v-else>
+              <button type="button" @click="markAssistantFeedback(item, 'up')">已解决</button>
+              <button type="button" :disabled="assistantBusy" @click="markAssistantFeedback(item, 'down')">未解决，转人工</button>
+            </template>
+          </div>
+          <small v-if="item.traceId" class="assistant-trace" :title="item.traceId">查询编号 {{ item.traceId.slice(0, 8) }}</small>
+        </div>
+      </article>
+      <p v-if="assistantBusy" class="assistant-typing" role="status">助手正在查询…</p>
+    </div>
+    <div class="assistant-chips" aria-label="快捷提问">
+      <button type="button" class="secondary" @click="quickAsk('查询我的订单')">查询我的订单</button>
+      <button type="button" class="secondary" @click="quickAsk('查询我的退款')">查询我的退款</button>
+      <button type="button" class="secondary" @click="quickAsk('如何申请退款？')">如何申请退款</button>
+      <button type="button" class="secondary" @click="quickAsk('我需要转人工')">转人工</button>
+    </div>
+    <form class="faq-box" @submit.prevent="askFaq">
+      <label>输入问题<input v-model="assistantQuestion" name="question" required maxlength="1000" placeholder="例如：查询订单 #12 状态，或如何申请退款"></label>
+      <button class="primary" type="submit" :disabled="assistantBusy">{{ assistantBusy ? '查询中…' : '发送' }}</button>
+    </form>
+  </section><p v-if="!token" class="empty">登录后可提交问题并查询处理进度。</p><div v-else class="order-list"><article v-for="item in tickets" :key="item.id" class="order-card"><div><b>{{ item.subject }}</b><p v-if="item.priority">优先级：{{priorityLabel(item.priority)}}<span v-if="Number(item.manually_adjusted)">（人工调整）</span> · {{item.suggestion_reason}}</p><p>{{ item.content }} · 状态：<StatusBadge :status="item.status" /><span v-if="item.handling_note"> · 处理备注：{{ item.handling_note }}</span></p></div><button class="secondary" @click="activeTicketChat={id:item.id,status:item.status}">联系客服<span v-if="ticketUnread[item.id]">（{{ ticketUnread[item.id] }} 未读）</span></button><button class="secondary" @click="viewTicketHistory(item)">处理历史</button></article><p v-if="!tickets.length" class="empty">暂无工单。</p><div class="section-head sub-head"><div><p class="eyebrow">治理申诉</p><h2>我的举报记录</h2><a href="#governance" @click="refreshGovernance">查看下架申诉与处理进度</a></div><button class="secondary" @click="refreshGovernance">刷新申诉</button></div><article v-for="item in reports" :key="item.id" class="order-card"><div><b>举报 #{{ item.id }} · <StatusBadge :status="item.status" /></b><p>{{ item.reason }}<span v-if="item.review_note"> · 复核备注：{{ item.review_note }}</span></p></div><button class="secondary" @click="openEvidence('REPORT',item.id,['SUBMITTED','REVIEWING'].includes(item.status))">图片凭证</button><button v-if="item.status === 'REJECTED'" class="secondary" :disabled="appealSubmitting!==null || pendingAppeal(item.id)" @click="createAppeal(item)">{{pendingAppeal(item.id)?'申诉待审':'提出申诉'}}</button></article></div></section>
     <footer class="site-footer"><a class="footer-brand" href="#">校园闲置</a><span>让闲置流动，让好物延续。</span><a href="http://127.0.0.1:5174">工作人员入口</a></footer>
   </main>
   <div v-if="selected" class="mask" @click.self="selected = null"><aside class="detail">
