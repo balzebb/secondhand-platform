@@ -1,0 +1,30 @@
+# 仅容器化两端前端（web-app / admin-web）。
+# 后端与数据库仍按原方式在本机运行，未改动任何后端代码或数据库守卫。
+#
+# 端口沿用原开发端口 5173 / 5174，原因：
+#   1. 后端 CORS 白名单默认为 http://127.0.0.1:5173~5176（SecurityConfiguration）；
+#   2. 页面里有硬编码互链（用户端 -> 5174，管理端 -> 5173）。
+# 前端默认 API 地址为 http://127.0.0.1:48080/api（VITE_API_BASE_URL 未设置时的回退值），
+# 因此宿主机后端需保持在 127.0.0.1:48080 运行。
+name: secondhand-frontends
+
+services:
+  web-app:
+    build:
+      context: ./web-app
+      dockerfile: Dockerfile
+    image: secondhand-web-app:1.0.0
+    container_name: secondhand-web-app
+    ports:
+      - "127.0.0.1:5173:80"
+    restart: unless-stopped
+
+  admin-web:
+    build:
+      context: ./admin-web
+      dockerfile: Dockerfile
+    image: secondhand-admin-web:1.0.0
+    container_name: secondhand-admin-web
+    ports:
+      - "127.0.0.1:5174:80"
+    restart: unless-stopped
