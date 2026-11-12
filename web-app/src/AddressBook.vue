@@ -52,5 +52,5 @@ onUnmounted(() => { disposed = true; request?.abort(); readRequest?.abort(); row
   </section>
 </template>
 <style scoped>
-.address-book{border:1px solid #dce4df;border-radius:12px;padding:14px;margin:16px 0}.address-book article{border-bottom:1px solid #ddd;padding:10px 0}.address-book p{white-space:pre-wrap;overflow-wrap:anywhere}.address-book form label{display:block;margin:8px 0}.address-book textarea{display:block;width:100%;box-sizing:border-box}.address-book button{margin:4px;padding:6px 10px}.address-book input[type=radio],.address-book input[type=checkbox]{width:auto}
+.address-book{border:1px solid var(--line);border-radius:var(--r-md);padding:14px;margin:16px 0}.address-book article{border-bottom:1px solid var(--line);padding:10px 0}.address-book p{white-space:pre-wrap;overflow-wrap:anywhere}.address-book form label{display:block;margin:8px 0}.address-book textarea{display:block;width:100%;box-sizing:border-box}.address-book button{margin:4px;padding:6px 10px}.address-book input[type=radio],.address-book input[type=checkbox]{width:auto}
 </style>

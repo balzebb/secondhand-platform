@@ -55,9 +55,9 @@ onUnmounted(() => { disposed=true;version++; controller?.abort();reviewControlle
   </section></div>
 </template>
 <style scoped>
-.flow-page{width:100%;min-width:0}.flow-panel{width:100%;min-width:0;background:#fff;border:1px solid var(--line,#e2e7f1);border-radius:14px;padding:24px;box-sizing:border-box;color:var(--ink,#202c45)}.flow-panel header,.flow-panel footer{display:flex;align-items:center;justify-content:space-between;gap:12px}.flow-panel form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-bottom:20px}.flow-panel label{display:grid;gap:6px;font-size:13px}.flow-panel input,.flow-panel select{padding:8px;border:1px solid #ccdace;border-radius:5px}.flow-panel button{padding:8px 12px;border:1px solid var(--brand);border-radius:5px;background:#fff;color:var(--brand)}.flow-panel button:disabled{opacity:.5}.flow-table{overflow:auto}.flow-panel footer{justify-content:flex-end;margin-top:16px}.flow-panel footer span{margin-right:auto}
+.flow-page{width:100%;min-width:0}.flow-panel{width:100%;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:24px;box-sizing:border-box;color:var(--ink)}.flow-panel header,.flow-panel footer{display:flex;align-items:center;justify-content:space-between;gap:12px}.flow-panel form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-bottom:20px}.flow-panel label{display:grid;gap:6px;font-size:13px}.flow-panel input,.flow-panel select{padding:8px;border:1px solid var(--line2);border-radius:var(--r-sm)}.flow-panel button{padding:8px 12px;border:1px solid var(--brand);border-radius:var(--r-sm);background:var(--surface);color:var(--brand)}.flow-panel button:disabled{opacity:.5}.flow-table{overflow:auto}.flow-panel footer{justify-content:flex-end;margin-top:16px}.flow-panel footer span{margin-right:auto}
 
 .flow-panel h2{font-size:18px;margin:0 0 14px}
-.flow-panel > p{font-size:12px;line-height:1.75;color:#657590}
+.flow-panel > p{font-size:12px;line-height:1.75;color:var(--text3)}
 @media(max-width:600px){.flow-panel{padding:18px 14px}.flow-panel header,.flow-panel footer{flex-wrap:wrap}}
 </style>

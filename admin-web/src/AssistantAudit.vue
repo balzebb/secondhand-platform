@@ -60,9 +60,9 @@ onUnmounted(() => { version++; controller?.abort() })
 </template>
 
 <style scoped>
-.audit-page{width:100%;min-width:0}.audit-window{width:100%;min-width:0;background:#fff;border:1px solid var(--line,#e2e7f1);border-radius:14px;padding:24px;box-sizing:border-box;color:var(--ink,#202c45)}.audit-window header,.audit-window footer{display:flex;align-items:center;gap:12px;justify-content:space-between}.audit-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:20px}.audit-filters label{display:grid;gap:6px;font-size:13px}.audit-filters input,.audit-filters select{padding:8px;border:1px solid #ccdace;border-radius:5px}.audit-window button{padding:8px 12px;border:1px solid var(--brand);border-radius:5px;background:#fff;color:var(--brand);cursor:pointer}.audit-window button:disabled{opacity:.5;cursor:default}.audit-table{overflow:auto}.audit-window footer{justify-content:flex-end;margin-top:16px}.audit-window footer span{margin-right:auto}
+.audit-page{width:100%;min-width:0}.audit-window{width:100%;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:24px;box-sizing:border-box;color:var(--ink)}.audit-window header,.audit-window footer{display:flex;align-items:center;gap:12px;justify-content:space-between}.audit-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:20px}.audit-filters label{display:grid;gap:6px;font-size:13px}.audit-filters input,.audit-filters select{padding:8px;border:1px solid var(--line2);border-radius:var(--r-sm)}.audit-window button{padding:8px 12px;border:1px solid var(--brand);border-radius:var(--r-sm);background:var(--surface);color:var(--brand);cursor:pointer}.audit-window button:disabled{opacity:.5;cursor:default}.audit-table{overflow:auto}.audit-window footer{justify-content:flex-end;margin-top:16px}.audit-window footer span{margin-right:auto}
 
 .audit-window h2{font-size:18px;margin:0 0 14px}
-.audit-window > p{font-size:12px;line-height:1.75;color:#657590}
+.audit-window > p{font-size:12px;line-height:1.75;color:var(--text3)}
 @media(max-width:600px){.audit-window{padding:18px 14px}.audit-window header,.audit-window footer{flex-wrap:wrap}}
 </style>

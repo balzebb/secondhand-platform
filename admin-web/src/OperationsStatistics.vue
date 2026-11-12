@@ -38,9 +38,9 @@ onUnmounted(() => { disposed = true; controller?.abort() })
   </section></div>
 </template>
 <style scoped>
-.statistics-page{width:100%;min-width:0}.statistics-panel{width:100%;min-width:0;background:#fff;border:1px solid var(--line,#e2e7f1);border-radius:14px;padding:24px;box-sizing:border-box;color:var(--ink,#202c45)}.statistics-panel header{display:flex;align-items:center;gap:12px}.statistics-panel h2{margin-right:auto}.statistics-panel>p{font-size:13px;line-height:1.7;color:#526459}.statistics-panel button{padding:8px 12px;border:1px solid var(--brand);border-radius:5px;background:#fff;color:var(--brand)}.statistics-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:18px 0}.statistics-cards article{padding:18px;border:1px solid #dce8df;border-radius:8px}.statistics-cards span,.statistics-cards strong{display:block}.statistics-cards strong{font-size:24px;color:var(--brand);margin-top:8px}.statistics-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px}
+.statistics-page{width:100%;min-width:0}.statistics-panel{width:100%;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:24px;box-sizing:border-box;color:var(--ink)}.statistics-panel header{display:flex;align-items:center;gap:12px}.statistics-panel h2{margin-right:auto}.statistics-panel>p{font-size:13px;line-height:1.7;color:var(--text2)}.statistics-panel button{padding:8px 12px;border:1px solid var(--brand);border-radius:var(--r-sm);background:var(--surface);color:var(--brand)}.statistics-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:18px 0}.statistics-cards article{padding:18px;border:1px solid var(--line);border-radius:var(--r-sm)}.statistics-cards span,.statistics-cards strong{display:block}.statistics-cards strong{font-size:22px;color:var(--brand);margin-top:8px}.statistics-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px}
 
 .statistics-panel h2{font-size:18px;margin:0 0 14px}
-.statistics-panel > p{font-size:12px;line-height:1.75;color:#657590}
+.statistics-panel > p{font-size:12px;line-height:1.75;color:var(--text3)}
 @media(max-width:600px){.statistics-panel{padding:18px 14px}.statistics-panel header,.statistics-panel footer{flex-wrap:wrap}}
 </style>

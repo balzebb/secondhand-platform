@@ -57,5 +57,5 @@ onUnmounted(() => { disposed = true; controller?.abort(); rows.value = []; hando
   </details>
 </template>
 <style scoped>
-.ticket-materials{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.ticket-materials article{border-bottom:1px solid #ddd}.ticket-materials p{white-space:pre-wrap;overflow-wrap:anywhere}.ticket-materials textarea{display:block;width:100%;box-sizing:border-box}.ticket-materials button{margin:4px;padding:8px}
+.ticket-materials{border:1px solid var(--line);border-radius:var(--r-sm);padding:12px;margin:12px 0}.ticket-materials article{border-bottom:1px solid var(--line)}.ticket-materials p{white-space:pre-wrap;overflow-wrap:anywhere}.ticket-materials textarea{display:block;width:100%;box-sizing:border-box}.ticket-materials button{margin:4px;padding:8px}
 </style>

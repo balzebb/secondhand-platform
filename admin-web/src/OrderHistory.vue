@@ -30,5 +30,5 @@ onUnmounted(() => { disposed = true; controller?.abort(); rows.value = [] })
   </section></div>
 </template>
 <style scoped>
-.history-mask{position:fixed;inset:0;z-index:90;background:#0009;display:grid;place-items:center}.history-panel{width:min(680px,94vw);max-height:90vh;overflow:auto;background:#fff;color:#24332b;padding:24px;border-radius:16px}.history-panel li{padding:12px 4px;border-bottom:1px solid #ddd}.history-panel small{overflow-wrap:anywhere}.history-panel button{margin:4px;padding:8px 12px}
+.history-mask{position:fixed;inset:0;z-index:90;background:var(--mask);display:grid;place-items:center}.history-panel{width:min(680px,94vw);max-height:90vh;overflow:auto;background:var(--surface);color:var(--ink);padding:24px;border-radius:var(--r-lg)}.history-panel li{padding:12px 4px;border-bottom:1px solid var(--line)}.history-panel small{overflow-wrap:anywhere}.history-panel button{margin:4px;padding:8px 12px}
 </style>

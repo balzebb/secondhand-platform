@@ -45,12 +45,12 @@ async function submit(){
   </section>
 </template>
 <style scoped>
-.spot-check { width:100%; margin:0 0 24px; padding:20px 22px; background:#fff; border:1px solid var(--line,#e2e7f1); border-radius:14px; box-sizing:border-box; }
-.spot-check h2 { margin:0 0 12px; font-size:18px; font-weight:650; color:var(--ink,#202c45); }
-.spot-check p { margin:8px 0; font-size:12px; line-height:1.75; color:#657590; overflow-wrap:anywhere; }
+.spot-check { width:100%; margin:0 0 24px; padding:20px 22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); box-sizing:border-box; }
+.spot-check h2 { margin:0 0 12px; font-size:18px; font-weight:650; color:var(--ink); }
+.spot-check p { margin:8px 0; font-size:12px; line-height:1.75; color:var(--text3); overflow-wrap:anywhere; }
 .spot-check form { display:grid; grid-template-columns:minmax(130px,1fr) minmax(150px,1fr) minmax(180px,2fr) auto; gap:14px; align-items:end; margin-top:18px; }
-.spot-check label { display:flex; flex-direction:column; gap:8px; min-width:0; font-size:12px; color:#52678c; }
-.spot-check select,.spot-check textarea { width:100%; min-width:0; padding:9px 11px; border:1px solid #d9e0ee; border-radius:8px; font:inherit; color:var(--ink,#202c45); }
+.spot-check label { display:flex; flex-direction:column; gap:8px; min-width:0; font-size:12px; color:var(--text2); }
+.spot-check select,.spot-check textarea { width:100%; min-width:0; padding:9px 11px; border:1px solid var(--line2); border-radius:var(--r-sm); font:inherit; color:var(--ink); }
 .spot-check textarea { min-height:68px; resize:vertical; }
 .spot-check form > button { min-height:38px; white-space:nowrap; font-size:12px; }
 .spot-check p[role="status"]:empty { display:none; }
