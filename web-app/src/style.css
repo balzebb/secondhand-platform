@@ -1405,3 +1405,21 @@ main.has-page-rail > .recovery-entry {
 @media (max-width: 760px) {
   .gallery-thumb { width: 56px; height: 56px; }
 }
+
+/* 发布弹窗：同类参考价提示 */
+.price-hint {
+  margin-top: 2px;
+  color: var(--text3);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+/* 空结果出口 */
+.market-empty {
+  flex-direction: column;
+  gap: 10px;
+  padding: 36px 16px;
+}
+.market-empty p { margin: 0; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
