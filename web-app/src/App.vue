@@ -509,6 +509,66 @@ async function orderAction(order: Order, action: 'seller-confirm' | 'pay' | 'shi
 async function reportProduct(product: Product) { if (!requireLogin()) return; const reason = window.prompt('请简要说明举报原因（最多 500 字）'); if (!reason?.trim()) return; try { const response = await fetch(`${apiBase}/reports`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ targetType: 'PRODUCT', targetId: product.id, reason: reason.trim() }) }); const result = await response.json(); notice.value = result.code === 0 ? '举报已提交，管理员将按流程复核。' : (result.message || '举报提交失败'); } catch { notice.value = '后端暂未启动，暂不能提交举报。' } }
 async function reportUser(product: Product) { if (!requireLogin()) return; const reason = window.prompt('请说明举报该卖家的原因（最多 500 字）'); if (!reason?.trim()) return; try { const response = await fetch(`${apiBase}/reports`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ targetType: 'USER', targetId: product.sellerId, reason: reason.trim() }) }); const result = await response.json(); notice.value = result.code === 0 ? '用户举报已提交，可在我的举报中查看进度。' : (result.message || '举报提交失败'); } catch { notice.value = '网络异常，暂不能提交举报。' } }
 const publishing = ref(false)
+
+/* 价格双滑块：0 表示“不限”，上限 2000，与数字输入框双向同步 */
+const PRICE_CEILING = 2000
+const sliderMin = computed<number>({
+  get: () => minPrice.value ?? 0,
+  set: (value) => {
+    const next = Math.round(Number(value) || 0)
+    const upper = maxPrice.value ?? PRICE_CEILING
+    minPrice.value = next <= 0 ? null : Math.min(next, upper)
+  },
+})
+const sliderMax = computed<number>({
+  get: () => maxPrice.value ?? PRICE_CEILING,
+  set: (value) => {
+    const next = Math.round(Number(value) || 0)
+    const lower = minPrice.value ?? 0
+    maxPrice.value = next >= PRICE_CEILING ? null : Math.max(next, lower)
+  },
+})
+
+/* 发布图片：拖拽上传 + 本地预览，文件同步进表单的 images 字段 */
+type PublishImage = { file: File; url: string }
+const publishImages = ref<PublishImage[]>([])
+const publishDragging = ref(false)
+const publishInput = useTemplateRef<HTMLInputElement>('publishInput')
+function clearPublishImages() {
+  publishImages.value.forEach(item => URL.revokeObjectURL(item.url))
+  publishImages.value = []
+}
+function syncPublishInput() {
+  const input = publishInput.value
+  if (!input) return
+  const transfer = new DataTransfer()
+  publishImages.value.forEach(item => transfer.items.add(item.file))
+  input.files = transfer.files
+}
+function acceptPublishImages(list: FileList | null) {
+  if (!list || !list.length) return
+  let rejected = ''
+  for (const file of Array.from(list)) {
+    if (publishImages.value.length >= 4) { rejected = '最多选择 4 张图片，多余的已忽略。'; break }
+    if (!['image/png', 'image/jpeg'].includes(file.type)) { rejected = '仅支持 PNG/JPEG 图片。'; continue }
+    if (file.size > 5 * 1024 * 1024) { rejected = '单张图片不能超过 5 MB。'; continue }
+    publishImages.value.push({ file, url: URL.createObjectURL(file) })
+  }
+  if (rejected) notice.value = rejected
+  syncPublishInput()
+}
+function pickPublishImages(event: Event) { acceptPublishImages((event.target as HTMLInputElement).files) }
+function removePublishImage(index: number) {
+  const removed = publishImages.value.splice(index, 1)[0]
+  if (removed) URL.revokeObjectURL(removed.url)
+  syncPublishInput()
+}
+function dropPublishImages(event: DragEvent) {
+  publishDragging.value = false
+  acceptPublishImages(event.dataTransfer?.files ?? null)
+}
+watch(showPublish, open => { if (!open) { publishDragging.value = false; clearPublishImages() } })
+
 async function publish(event: Event) {
   if (publishing.value || !requireLogin()) return
   const form = new FormData(event.target as HTMLFormElement)
@@ -793,8 +853,8 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
         </button>
       </div>
 
-      <div v-show="filtersOpen" id="market-filters" class="market-filters"><label>最低价<input v-model.number="minPrice" min="0" type="number" placeholder="不限"></label><label>最高价<input v-model.number="maxPrice" min="0" type="number" placeholder="不限"></label><label>成色<select v-model.number="minCondition"><option :value="0">不限</option><option :value="9">九成新及以上</option><option :value="8">八成新及以上</option><option :value="7">七成新及以上</option></select></label><label>排序<select v-model="sortMode"><option value="default">默认排序</option><option value="price-asc">价格从低到高</option><option value="price-desc">价格从高到低</option></select></label><button class="secondary" @click="minPrice=null;maxPrice=null;minCondition=0;sortMode='default'">重置筛选</button></div>
-      <div class="product-grid"><ProductCard v-for="product in visibleProducts" :key="product.id" :product="product" :image-url="productImages[product.id]?.[0]" @open="openProduct(product)" /></div>
+      <div v-show="filtersOpen" id="market-filters" class="market-filters"><label>最低价<input v-model.number="minPrice" min="0" type="number" placeholder="不限"></label><label>最高价<input v-model.number="maxPrice" min="0" type="number" placeholder="不限"></label><label>成色<select v-model.number="minCondition"><option :value="0">不限</option><option :value="9">九成新及以上</option><option :value="8">八成新及以上</option><option :value="7">七成新及以上</option></select></label><label>排序<select v-model="sortMode"><option value="default">默认排序</option><option value="price-asc">价格从低到高</option><option value="price-desc">价格从高到低</option></select></label><button class="secondary" @click="minPrice=null;maxPrice=null;minCondition=0;sortMode='default'">重置筛选</button><div class="price-range"><div class="price-range-head"><span class="price-range-label">价格区间</span><span class="price-range-value">{{ minPrice === null ? '¥0' : '¥' + minPrice }} – {{ maxPrice === null ? '不限' : '¥' + maxPrice }}</span></div><div class="price-range-row"><span class="price-range-tag">最低</span><input v-model.number="sliderMin" type="range" min="0" :max="PRICE_CEILING" step="10" aria-label="价格区间下限"></div><div class="price-range-row"><span class="price-range-tag">最高</span><input v-model.number="sliderMax" type="range" min="0" :max="PRICE_CEILING" step="10" aria-label="价格区间上限"></div></div></div>
+      <div v-if="marketBusy && !visibleProducts.length" class="product-grid" aria-hidden="true"><div v-for="n in 12" :key="n" class="product-skeleton"><span class="skeleton-cover"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span><span class="skeleton-line price"></span></div></div><div v-else class="product-grid"><ProductCard v-for="product in visibleProducts" :key="product.id" :product="product" :image-url="productImages[product.id]?.[0]" @open="openProduct(product)" /></div>
       <p v-if="!marketBusy && !visibleProducts.length" class="empty market-empty"><AppIcon name="search" :size="22" /> 暂未找到相关商品，试试其他关键词或调整筛选条件。</p>
       <div class="order-actions market-pagination"><button :disabled="marketBusy||marketPage<=1" @click="loadProducts(marketPage-1)">上一页</button><span>第 {{ marketPage }} / {{ Math.max(1,Math.ceil(marketTotal/marketSize)) }} 页</span><button :disabled="marketBusy||marketPage*marketSize>=marketTotal" @click="loadProducts(marketPage+1)">下一页</button><button :disabled="marketBusy" @click="loadProducts()">刷新市场</button></div>
     </section>
@@ -941,7 +1001,7 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
     <AddressBook v-if="token" :api-base="apiBase" :token="token" @selected="selectedAddressId=$event" />
     <div class="detail-actions"><button class="secondary" @click="openChat(selected)">联系卖家</button><button class="secondary" @click="reportProduct(selected)">举报商品</button><button class="secondary" @click="reportUser(selected)">举报卖家</button><button class="primary" @click="buyNow(selected)">立即下单</button></div>
   </aside></div>
-  <div v-if="showPublish" class="mask" @click.self="showPublish = false"><form class="publish-dialog" @submit.prevent="publish"><button type="button" class="close" @click="showPublish = false">×</button><p class="eyebrow">发布闲置</p><h2>把闲置分享给同学</h2><label>商品标题<input name="title" required placeholder="如：九成新高数教材"></label><div class="form-row"><label>售价（元）<input name="price" required min="0.01" step="0.01" type="number"></label><label>分类<select name="category"><option>教材</option><option>数码</option><option>生活用品</option><option>运动户外</option><option>服饰鞋包</option></select></label></div><label>成色<select name="condition"><option>九成新</option><option>八成新</option><option>七成新</option></select></label><label>商品图片（最多 4 张，每张不超过 5 MB）<input name="images" type="file" accept="image/png,image/jpeg" multiple /></label><label>补充描述<textarea name="description" rows="3" placeholder="说明商品情况、交易地点等"></textarea></label><button class="primary submit" type="submit" :disabled="publishing">{{ publishing ? '发布中…' : '确认发布' }}</button></form></div>
+  <div v-if="showPublish" class="mask" @click.self="showPublish = false"><form class="publish-dialog" @submit.prevent="publish"><button type="button" class="close" @click="showPublish = false">×</button><p class="eyebrow">发布闲置</p><h2>把闲置分享给同学</h2><label>商品标题<input name="title" required placeholder="如：九成新高数教材"></label><div class="form-row"><label>售价（元）<input name="price" required min="0.01" step="0.01" type="number"></label><label>分类<select name="category"><option>教材</option><option>数码</option><option>生活用品</option><option>运动户外</option><option>服饰鞋包</option></select></label></div><label>成色<select name="condition"><option>九成新</option><option>八成新</option><option>七成新</option></select></label><label class="upload-field">商品图片（最多 4 张，每张不超过 5 MB）<span class="upload-box" :class="{ dragging: publishDragging }" @dragenter.prevent="publishDragging = true" @dragover.prevent="publishDragging = true" @dragleave.prevent="publishDragging = false" @drop.prevent="dropPublishImages"><input ref="publishInput" name="images" type="file" accept="image/png,image/jpeg" multiple @change="pickPublishImages"><span class="upload-hint">拖拽图片到这里，或点击选择</span></span></label><div v-if="publishImages.length" class="upload-previews"><figure v-for="(item, index) in publishImages" :key="item.url"><img :src="item.url" :alt="`待发布图片 ${index + 1}`"><button type="button" @click="removePublishImage(index)">移除</button></figure></div><label>补充描述<textarea name="description" rows="3" placeholder="说明商品情况、交易地点等"></textarea></label><button class="primary submit" type="submit" :disabled="publishing">{{ publishing ? '发布中…' : '确认发布' }}</button></form></div>
   <div v-if="showAuth" class="mask" @click.self="showAuth = false"><form :key="authMode" class="publish-dialog auth-dialog" @submit.prevent="auth" @input="registrationError = ''"><button type="button" class="close" @click="showAuth = false">×</button><p class="eyebrow">会员账户</p><h2>{{ authMode === 'login' ? '登录校园闲置' : '注册校园闲置' }}</h2><label>用户名<input name="username" required minlength="3" maxlength="32"></label><label v-if="authMode === 'register'">昵称<input name="nickname" required maxlength="64"></label><label>密码<input name="password" required minlength="6" maxlength="64" type="password" :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'"></label><label v-if="authMode === 'register'">确认密码<input name="confirmPassword" type="password" required minlength="6" maxlength="64" autocomplete="new-password"></label><p v-if="authMode === 'register' && registrationError" role="alert">{{ registrationError }}</p><button class="primary submit" type="submit">{{ authMode === 'login' ? '登录' : '注册并登录' }}</button><button type="button" class="switch-auth" @click="registrationError = ''; authMode = authMode === 'login' ? 'register' : 'login'">{{ authMode === 'login' ? '没有账户？立即注册' : '已有账户？返回登录' }}</button></form></div>
   <div v-if="showTicket" class="mask" @click.self="showTicket = false"><form class="publish-dialog" @submit.prevent="createTicket"><button type="button" class="close" @click="showTicket = false">×</button><p class="eyebrow">客服支持</p><h2>{{ ticketDraft ? '核对草稿并转人工' : '提交客服工单' }}</h2><p v-if="ticketDraft">本地规则已整理诉求和转接摘要，尚未提交。请核对并补充证据、已尝试方案。<span v-if="ticketDraft.orderId">关联订单 #{{ ticketDraft.orderId }}</span></p><p v-if="ticketDraft?.priority">规则建议优先级：{{priorityLabel(ticketDraft.priority)}} · {{ticketDraft.priorityReason}}（提交后按实际工单保存，人工可以调整）</p><label>问题主题<input name="subject" :value="ticketDraft?.subject || ''" required maxlength="120" placeholder="如：订单状态异常"></label><label>问题详情<textarea name="content" :value="ticketDraft?.content || ''" required maxlength="1000" rows="8" placeholder="请描述遇到的问题，客服会通过站内消息回复。"></textarea></label><template v-if="ticketDraft"><label>证据摘要（可选）<input name="evidenceSummary" :value="handoffContext.evidenceSummary" maxlength="200" placeholder="例如：已保存商品描述截图"></label><label>已尝试方案（可选）<input name="attemptedSolutions" :value="handoffContext.attemptedSolutions" maxlength="200" placeholder="只填写实际尝试过的方案"></label></template><button class="primary submit" type="submit" :disabled="ticketSubmitting">{{ ticketSubmitting ? '提交中…' : '确认提交工单' }}</button></form></div>
   <div v-if="showChat && chatPeer" class="mask" @click.self="showChat = false"><form class="publish-dialog" @submit.prevent="sendChat"><button type="button" class="close" @click="showChat = false">×</button><p class="eyebrow">交易私信</p><h2>联系 {{ chatPeer.seller }}</h2><label>消息内容<textarea name="content" required maxlength="1000" rows="4" placeholder="请礼貌说明咨询内容"></textarea></label><button class="primary submit" type="submit">发送消息</button></form></div>
