@@ -829,6 +829,39 @@ public class ApiController {
     }
     void auditFlowReview(long actor,long flowId,String status,String reason){audit(actor,"TRANSACTION_FLOW_REVIEW","TRANSACTION_FLOW",flowId,"status="+status+";reason="+reason);}
     void auditTicketPriority(String role,long actor,long ticketId,String detail){audit(role,actor,"TICKET_PRIORITY_UPDATE","TICKET",ticketId,detail);}
+    public record FavoriteItem(long id,long product_id,long seller_id,String title,String category,BigDecimal price,Integer condition_level,String description,String status,LocalDateTime favorite_time,String seller_nickname) {}
+    public record FavoritePage(List<FavoriteItem> records,long total,int page,int size) {}
+    public record FavoriteResponse(int code,String message,FavoritePage data) {}
+    @GetMapping("/favorites") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public FavoriteResponse favorites(@RequestHeader(value="Authorization",required=false) String auth,
+            @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="12") int size) {
+        long owner=member(auth);
+        if(page<1||size<1||size>50)throw bad("收藏分页参数不合法");
+        long total=Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) FROM sh_member_favorite f JOIN sh_product p ON p.id=f.product_id WHERE f.member_id=? AND p.deleted=0",Long.class,owner));
+        List<FavoriteItem> records=db.query("SELECT f.id,p.id AS product_id,p.seller_id,p.title,p.category,p.price,p.condition_level,p.description,p.status,f.create_time AS favorite_time,CASE WHEN m.deleted=0 THEN m.nickname ELSE '用户已注销' END AS seller_nickname FROM sh_member_favorite f JOIN sh_product p ON p.id=f.product_id LEFT JOIN sh_member m ON m.id=p.seller_id WHERE f.member_id=? AND p.deleted=0 ORDER BY f.id DESC LIMIT ? OFFSET ?",
+            (row,index)->new FavoriteItem(row.getLong("id"),row.getLong("product_id"),row.getLong("seller_id"),row.getString("title"),row.getString("category"),row.getBigDecimal("price"),row.getObject("condition_level",Integer.class),row.getString("description"),row.getString("status"),row.getTimestamp("favorite_time").toLocalDateTime(),row.getString("seller_nickname")),owner,size,(long)(page-1)*size);
+        return new FavoriteResponse(0,"ok",new FavoritePage(records,total,page,size));
+    }
+    @GetMapping("/favorites/ids") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> favoriteIds(@RequestHeader(value="Authorization",required=false) String auth) {
+        long owner=member(auth);
+        return ok(db.queryForList("SELECT f.product_id FROM sh_member_favorite f JOIN sh_product p ON p.id=f.product_id WHERE f.member_id=? AND p.deleted=0 ORDER BY f.id DESC",Long.class,owner));
+    }
+    @PostMapping("/favorites/{productId}")
+    public Map<String,Object> addFavorite(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long productId) {
+        long owner=member(auth);
+        Map<String,Object> product=one("SELECT id,seller_id,status FROM sh_product WHERE id=? AND deleted=0",productId);
+        if(number(product,"seller_id")==owner)throw bad("不能收藏自己发布的商品");
+        if(!"ON_SALE".equals(product.get("status")))throw bad("商品当前不可收藏，可能已下架或售出");
+        int inserted=db.update("INSERT IGNORE INTO sh_member_favorite(member_id,product_id) VALUES (?,?)",owner,productId);
+        return ok(Map.of("favorited",true,"inserted",inserted>0));
+    }
+    @DeleteMapping("/favorites/{productId}")
+    public Map<String,Object> removeFavorite(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long productId) {
+        long owner=member(auth);
+        int removed=db.update("DELETE FROM sh_member_favorite WHERE member_id=? AND product_id=?",owner,productId);
+        return ok(Map.of("favorited",false,"removed",removed>0));
+    }
     private Map<String,Object> ownedBuyer(String auth,long id){long m=member(auth);return one("SELECT * FROM sh_trade_order WHERE id=? AND buyer_id=? AND deleted=0 FOR UPDATE",id,m);} private void mustStatus(Map<String,Object> o,String s){if(!s.equals(o.get("status")))throw bad("订单当前状态不支持该操作");}
     private long member(String auth){String raw=token(auth);Long id=memberSessions.get(raw);if(id==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"请先登录"); Integer status=db.queryForObject("SELECT status FROM sh_member WHERE id=? AND deleted=0",Integer.class,id);if(status==null||status!=0){memberSessions.remove(raw);throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"账户已停用，请联系平台管理员");}return id;} private long admin(String auth){Long id=adminSessions.get(token(auth));if(id==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"请先登录管理端");return id;} private String token(String auth){return auth==null?"":auth.replaceFirst("(?i)^Bearer\\s+","");}
     private Map<String,Object> one(String sql,Object... values){List<Map<String,Object>> list=db.queryForList(sql,values);if(list.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"记录不存在或无权访问");return list.get(0);} private int count(String table){return db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE deleted=0",Integer.class);} private int countWhere(String table,String where){return db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE deleted=0 AND "+where,Integer.class);}

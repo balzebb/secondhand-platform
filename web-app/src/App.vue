@@ -18,10 +18,10 @@ import { noticeTone, notify } from './toast'
 const activeOrderHistory = ref<number | null>(null)
 const activeTicketChat = ref<{ id: number; status: string } | null>(null)
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-const pageIds = ['market', 'my-products', 'orders', 'messages', 'chats', 'support', 'governance', 'refunds'] as const
+const pageIds = ['market', 'favorites', 'my-products', 'orders', 'messages', 'chats', 'support', 'governance', 'refunds'] as const
 type PageId = typeof pageIds[number]
 const activePage = ref<PageId>('market')
-const isNavActive = (id: 'market' | 'my-products' | 'orders' | 'messages' | 'support') => {
+const isNavActive = (id: 'market' | 'favorites' | 'my-products' | 'orders' | 'messages' | 'support') => {
   if (id === 'my-products') return activePage.value === 'my-products' || activePage.value === 'governance'
   if (id === 'orders') return activePage.value === 'orders' || activePage.value === 'refunds'
   if (id === 'messages') return activePage.value === 'messages' || activePage.value === 'chats'
@@ -38,6 +38,7 @@ function pageFromHash(): PageId {
 function loadPage(page: PageId) {
   if (!token.value) return
   if (page === 'my-products') void loadMyProducts()
+  else if (page === 'favorites') void loadFavorites(1)
   else if (page === 'governance') void refreshGovernance()
   else if (page === 'orders') void loadOrders()
   else if (page === 'refunds') void loadRefunds()
@@ -63,6 +64,7 @@ function syncPageFromLocation() {
 onMounted(() => {
   activePage.value = pageFromHash()
   void loadPage(activePage.value)
+  void loadFavoriteIds()
   window.addEventListener('popstate', syncPageFromLocation)
   window.addEventListener('hashchange', syncPageFromLocation)
 })
@@ -361,6 +363,73 @@ function clearMarketFilters() {
   sortMode.value = 'default'
   filtersOpen.value = false
 }
+/* 收藏：卡片心跳、收藏页与乐观更新 */
+type ApiFavorite = ApiProduct & { product_id: number; favorite_time?: string; seller_nickname?: string }
+const favoriteIds = ref<number[]>([])
+const favoritePulse = ref(0)
+const favoritePending = ref<number[]>([])
+const favorites = ref<Product[]>([])
+const favoritesPage = ref(1), favoritesTotal = ref(0), favoritesBusy = ref(false)
+const favoritesSize = 12
+function toFavoriteProduct(raw: ApiFavorite): Product {
+  return toProduct({ ...raw, id: raw.product_id ?? raw.id })
+}
+async function loadFavoriteIds() {
+  if (!token.value) { favoriteIds.value = []; return }
+  try {
+    const response = await fetch(`${apiBase}/favorites/ids`, { headers: headers(), signal: AbortSignal.timeout(8000) })
+    const result = await response.json()
+    if (response.ok && result.code === 0) favoriteIds.value = (result.data || []).map(Number)
+  } catch { /* 收藏标记加载失败不影响浏览 */ }
+}
+async function loadFavorites(page = favoritesPage.value) {
+  if (!token.value) { favorites.value = []; favoritesTotal.value = 0; return }
+  favoritesBusy.value = true
+  try {
+    const response = await fetch(`${apiBase}/favorites?page=${page}&size=${favoritesSize}`, { headers: headers(), signal: AbortSignal.timeout(8000) })
+    const result = await response.json()
+    if (response.ok && result.code === 0) {
+      favoritesPage.value = result.data.page
+      favoritesTotal.value = result.data.total
+      favorites.value = result.data.records.map(toFavoriteProduct)
+      favoriteIds.value = favorites.value.map(product => product.id)
+      await Promise.all(favorites.value.map(product => loadProductImages(product.id)))
+    } else { favorites.value = []; favoritesTotal.value = 0; notice.value = result.message || '收藏列表加载失败' }
+  } catch { notice.value = '收藏列表加载失败，请检查连接后重试。' }
+  finally { favoritesBusy.value = false }
+}
+async function toggleFavorite(product: Product) {
+  if (!requireLogin()) return
+  if (favoritePending.value.includes(product.id)) return
+  if (product.sellerId === memberId.value) { notice.value = '不能收藏自己发布的商品。'; return }
+  const wasFavorite = favoriteIds.value.includes(product.id)
+  if (!wasFavorite && product.status !== 'ON_SALE') { notice.value = '商品当前不可收藏，可能已下架或售出。'; return }
+  favoritePending.value = [...favoritePending.value, product.id]
+  favoriteIds.value = wasFavorite ? favoriteIds.value.filter(id => id !== product.id) : [product.id, ...favoriteIds.value]
+  if (!wasFavorite) {
+    favoritePulse.value = product.id
+    window.setTimeout(() => { if (favoritePulse.value === product.id) favoritePulse.value = 0 }, 460)
+  }
+  try {
+    const response = await fetch(`${apiBase}/favorites/${product.id}`, { method: wasFavorite ? 'DELETE' : 'POST', headers: headers(), signal: AbortSignal.timeout(8000) })
+    const result = await response.json()
+    if (!response.ok || result.code !== 0) throw new Error(result.message || '收藏操作失败')
+    if (wasFavorite) {
+      favorites.value = favorites.value.filter(item => item.id !== product.id)
+      favoritesTotal.value = Math.max(0, favoritesTotal.value - 1)
+      notice.value = '已取消收藏。'
+    } else notice.value = '已加入收藏，可在“收藏”页查看。'
+  } catch (error) {
+    favoriteIds.value = wasFavorite ? [product.id, ...favoriteIds.value] : favoriteIds.value.filter(id => id !== product.id)
+    notice.value = error instanceof Error ? error.message : '收藏操作失败，请稍后重试。'
+  } finally { favoritePending.value = favoritePending.value.filter(id => id !== product.id) }
+}
+watch(token, value => {
+  favoriteIds.value = []
+  if (!value) return
+  void loadFavoriteIds()
+  if (activePage.value === 'favorites') void loadFavorites(1)
+})
 async function loadMyProducts(page:number|Event=myProductsPage.value) {
   if (!requireLogin()) return
   if(typeof page!=='number')page=myProductsPage.value
@@ -883,6 +952,7 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
     <a class="brand" href="#market" @click="navigate('market', $event)"><span class="brand-symbol"><AppIcon name="exchange" :size="18" /></span>校园闲置</a>
     <nav aria-label="主导航">
       <a href="#market" :class="{ active: isNavActive('market') }" :aria-current="isNavActive('market') ? 'location' : undefined" @click="navigate('market', $event)">市场</a>
+        <a href="#favorites" :class="{ active: isNavActive('favorites') }" :aria-current="isNavActive('favorites') ? 'location' : undefined" @click="navigate('favorites', $event)">收藏<span v-if="favoriteIds.length">{{ favoriteIds.length }}</span></a>
       <a href="#my-products" :class="{ active: isNavActive('my-products') }" :aria-current="isNavActive('my-products') ? 'location' : undefined" @click="navigate('my-products', $event)">我的</a>
       <a href="#orders" :class="{ active: isNavActive('orders') }" :aria-current="isNavActive('orders') ? 'location' : undefined" @click="navigate('orders', $event)">订单</a>
       <a href="#messages" :class="{ active: isNavActive('messages') }" :aria-current="isNavActive('messages') ? 'location' : undefined" @click="navigate('messages', $event)">消息<span v-if="unreadNoticeCount + unreadChatCount">{{ unreadNoticeCount + unreadChatCount }}</span></a>
@@ -951,9 +1021,26 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
       </div>
 
       <div v-show="filtersOpen" id="market-filters" class="market-filters"><label>最低价<input v-model.number="minPrice" min="0" type="number" placeholder="不限"></label><label>最高价<input v-model.number="maxPrice" min="0" type="number" placeholder="不限"></label><label>成色<select v-model.number="minCondition"><option :value="0">不限</option><option :value="9">九成新及以上</option><option :value="8">八成新及以上</option><option :value="7">七成新及以上</option></select></label><label>排序<select v-model="sortMode"><option value="default">默认排序</option><option value="price-asc">价格从低到高</option><option value="price-desc">价格从高到低</option></select></label><button class="secondary" @click="minPrice=null;maxPrice=null;minCondition=0;sortMode='default'">重置筛选</button><div class="price-range"><div class="price-range-head"><span class="price-range-label">价格区间</span><span class="price-range-value">{{ minPrice === null ? '¥0' : '¥' + minPrice }} – {{ maxPrice === null ? '不限' : '¥' + maxPrice }}</span></div><div class="price-range-row"><span class="price-range-tag">最低</span><input v-model.number="sliderMin" type="range" min="0" :max="PRICE_CEILING" step="10" aria-label="价格区间下限"></div><div class="price-range-row"><span class="price-range-tag">最高</span><input v-model.number="sliderMax" type="range" min="0" :max="PRICE_CEILING" step="10" aria-label="价格区间上限"></div></div></div>
-      <div v-if="marketBusy && !visibleProducts.length" class="product-grid" aria-hidden="true"><div v-for="n in 12" :key="n" class="product-skeleton"><span class="skeleton-cover"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span><span class="skeleton-line price"></span></div></div><div v-else class="product-grid"><ProductCard v-for="product in visibleProducts" :key="product.id" :product="product" :image-url="productImages[product.id]?.[0]" @open="openProduct(product)" /></div>
+      <div v-if="marketBusy && !visibleProducts.length" class="product-grid" aria-hidden="true"><div v-for="n in 12" :key="n" class="product-skeleton"><span class="skeleton-cover"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span><span class="skeleton-line price"></span></div></div><div v-else class="product-grid"><div v-for="product in visibleProducts" :key="product.id" class="card-shell"><ProductCard :product="product" :image-url="productImages[product.id]?.[0]" @open="openProduct(product)" /><button class="card-fav" :class="{ on: favoriteIds.includes(product.id), pulse: favoritePulse === product.id }" type="button" :aria-pressed="favoriteIds.includes(product.id)" :aria-label="`${favoriteIds.includes(product.id) ? '取消收藏' : '收藏'}${product.title}`" @click.stop="toggleFavorite(product)"><AppIcon name="heart" :size="16" :filled="favoriteIds.includes(product.id)" /></button></div></div>
       <div v-if="!marketBusy && !visibleProducts.length" class="empty market-empty"><AppIcon name="search" :size="22" /><p>暂未找到相关商品，试试其他关键词或调整筛选条件。</p><div class="empty-actions"><button class="secondary" type="button" @click="clearMarketFilters">清除筛选条件</button><button class="secondary" type="button" @click="loadProducts(1)">刷新列表</button></div></div>
       <div class="order-actions market-pagination"><button :disabled="marketBusy||marketPage<=1" @click="loadProducts(marketPage-1)">上一页</button><span>第 {{ marketPage }} / {{ Math.max(1,Math.ceil(marketTotal/marketSize)) }} 页</span><button :disabled="marketBusy||marketPage*marketSize>=marketTotal" @click="loadProducts(marketPage+1)">下一页</button><button :disabled="marketBusy" @click="loadProducts()">刷新市场</button></div>
+    </section>
+
+    <section v-if="activePage === 'favorites'" id="favorites" class="market orders page-view">
+      <div class="section-head page-head"><div><p class="eyebrow">心愿清单</p><h2>我的收藏</h2><p class="page-sub">把想再看一眼的闲置收在这里，售出或下架后仍会保留，方便你回头核对。</p></div><div class="head-tools"><button class="secondary" :disabled="favoritesBusy" @click="loadFavorites()">刷新</button></div></div>
+      <div v-if="!token" class="empty market-empty"><AppIcon name="heart" :size="22" /><p>登录后即可收藏喜欢的闲置，卖出前随时回来看看。</p><div class="empty-actions"><button class="primary" type="button" @click="goLogin">去登录</button></div></div>
+      <template v-else>
+        <div v-if="favoritesBusy && !favorites.length" class="product-grid" aria-hidden="true"><div v-for="n in 6" :key="n" class="product-skeleton"><span class="skeleton-cover"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span><span class="skeleton-line price"></span></div></div>
+        <div v-else-if="favorites.length" class="product-grid">
+          <div v-for="product in favorites" :key="product.id" class="card-shell">
+            <ProductCard :product="product" :image-url="productImages[product.id]?.[0]" @open="openProduct(product)" />
+            <button class="card-fav on" type="button" aria-pressed="true" :aria-label="`取消收藏${product.title}`" @click.stop="toggleFavorite(product)"><AppIcon name="heart" :size="16" filled /></button>
+            <span v-if="product.status !== 'ON_SALE'" class="card-state">已不可交易</span>
+          </div>
+        </div>
+        <div v-else class="empty market-empty"><AppIcon name="heart" :size="22" /><p>还没有收藏，去市场逛逛，看到喜欢的就点一下爱心。</p><div class="empty-actions"><button class="primary" type="button" @click="navigate('market', $event)">去市场看看</button></div></div>
+        <div v-if="favorites.length" class="order-actions market-pagination"><button :disabled="favoritesBusy||favoritesPage<=1" @click="loadFavorites(favoritesPage-1)">上一页</button><span>第 {{ favoritesPage }} / {{ Math.max(1,Math.ceil(favoritesTotal/favoritesSize)) }} 页 · 共 {{ favoritesTotal }} 件</span><button :disabled="favoritesBusy||favoritesPage*favoritesSize>=favoritesTotal" @click="loadFavorites(favoritesPage+1)">下一页</button></div>
+      </template>
     </section>
 
     <section v-if="activePage === 'my-products'" id="my-products" class="market orders page-view">
@@ -1111,7 +1198,7 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
     <div class="seller"><span class="avatar">{{ selected.seller.slice(0, 1) }}</span><span><b>{{ selected.seller }}</b><small>公开昵称，不代表身份或信用认证</small></span></div>
     <p class="notice">交易提醒：本平台仅模拟支付和物流，请勿进行站外转账；交接前核对商品情况，保留沟通与凭证。商品状态可能变化，下单时由服务器再次校验。</p>
     <AddressBook v-if="token" :api-base="apiBase" :token="token" @selected="selectedAddressId=$event" />
-    <div class="detail-actions"><button class="secondary" @click="openChat(selected)">联系卖家</button><button class="secondary" @click="reportProduct(selected)">举报商品</button><button class="secondary" @click="reportUser(selected)">举报卖家</button><button class="primary" @click="buyNow(selected)">立即下单</button></div>
+    <div class="detail-actions"><button class="secondary fav-button" :class="{ on: favoriteIds.includes(selected.id) }" type="button" @click="toggleFavorite(selected)"><AppIcon name="heart" :size="15" :filled="favoriteIds.includes(selected.id)" />{{ favoriteIds.includes(selected.id) ? '已收藏' : '收藏' }}</button><button class="secondary" @click="openChat(selected)">联系卖家</button><button class="secondary" @click="reportProduct(selected)">举报商品</button><button class="secondary" @click="reportUser(selected)">举报卖家</button><button class="primary" @click="buyNow(selected)">立即下单</button></div>
   </aside></div>
   <div v-if="showPublish" class="mask" @click.self="showPublish = false"><form class="publish-dialog" @submit.prevent="publish"><button type="button" class="close" @click="showPublish = false">×</button><p class="eyebrow">发布闲置</p><h2>把闲置分享给同学</h2><label>商品标题<input name="title" required placeholder="如：九成新高数教材"></label><div class="form-row"><label>售价（元）<input v-model="publishPrice" name="price" required min="0.01" step="0.01" type="number"><small class="price-hint">{{ publishPriceHint }}</small></label><label>分类<select v-model="publishCategory" name="category"><option>教材</option><option>数码</option><option>生活用品</option><option>运动户外</option><option>服饰鞋包</option></select></label></div><label>成色<select name="condition"><option>九成新</option><option>八成新</option><option>七成新</option></select></label><label class="upload-field">商品图片（最多 4 张，每张不超过 5 MB）<span class="upload-box" :class="{ dragging: publishDragging }" @dragenter.prevent="publishDragging = true" @dragover.prevent="publishDragging = true" @dragleave.prevent="publishDragging = false" @drop.prevent="dropPublishImages"><input ref="publishInput" name="images" type="file" accept="image/png,image/jpeg" multiple @change="pickPublishImages"><span class="upload-hint">拖拽图片到这里，或点击选择</span></span></label><div v-if="publishImages.length" class="upload-previews"><figure v-for="(item, index) in publishImages" :key="item.url"><img :src="item.url" :alt="`待发布图片 ${index + 1}`"><button type="button" @click="removePublishImage(index)">移除</button></figure></div><label>补充描述<textarea name="description" rows="3" placeholder="说明商品情况、交易地点等"></textarea></label><button class="primary submit" type="submit" :disabled="publishing">{{ publishing ? '发布中…' : '确认发布' }}</button></form></div>
   <div v-if="showAuth" class="mask" @click.self="showAuth = false"><form :key="authMode" class="publish-dialog auth-dialog" @submit.prevent="auth" @input="registrationError = ''"><button type="button" class="close" @click="showAuth = false">×</button><p class="eyebrow">会员账户</p><h2>{{ authMode === 'login' ? '登录校园闲置' : '注册校园闲置' }}</h2><label>用户名<input name="username" required minlength="3" maxlength="32"></label><label v-if="authMode === 'register'">昵称<input name="nickname" required maxlength="64"></label><label>密码<input name="password" required minlength="6" maxlength="64" type="password" :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'"></label><label v-if="authMode === 'register'">确认密码<input name="confirmPassword" type="password" required minlength="6" maxlength="64" autocomplete="new-password"></label><p v-if="authMode === 'register' && registrationError" role="alert">{{ registrationError }}</p><button class="primary submit" type="submit">{{ authMode === 'login' ? '登录' : '注册并登录' }}</button><button type="button" class="switch-auth" @click="registrationError = ''; authMode = authMode === 'login' ? 'register' : 'login'">{{ authMode === 'login' ? '没有账户？立即注册' : '已有账户？返回登录' }}</button></form></div>

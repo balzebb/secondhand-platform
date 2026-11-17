@@ -1,6 +1,7 @@
 <script setup lang="ts">
-defineProps<{ name: string; size?: number }>()
+defineProps<{ name: string; size?: number; filled?: boolean }>()
 const paths: Record<string, string> = {
+  heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l8.8 8.8 8.8-8.8a5.5 5.5 0 0 0 0-7.8Z',
   exchange: 'M5 7h14l-4-4M19 17H5l4 4M19 7l-4 4M5 17l4-4',
   market: 'M3 10h18M5 10v10h14V10M3 10l2-6h14l2 6M9 20v-6h6v6',
   box: 'M12 3l9 5-9 5-9-5 9-5ZM3 8v10l9 5 9-5V8M12 13v10',
@@ -27,6 +28,6 @@ const paths: Record<string, string> = {
 }
 </script>
 <template>
-  <svg class="app-icon" :width="size || 20" :height="size || 20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="paths[name] || paths.box" /></svg>
+  <svg class="app-icon" :width="size || 20" :height="size || 20" viewBox="0 0 24 24" :fill="filled ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="paths[name] || paths.box" /></svg>
 </template>
 <style scoped>.app-icon{display:inline-block;flex-shrink:0;vertical-align:middle}</style>

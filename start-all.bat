@@ -1,4 +1,4 @@
-@echo off
+﻿@echo off
 setlocal
 cd /d "%~dp0"
 
@@ -37,7 +37,7 @@ if not exist "%SECONDHAND_UPLOAD_DIRECTORY%" mkdir "%SECONDHAND_UPLOAD_DIRECTORY
 if not exist "%SECONDHAND_EVIDENCE_DIRECTORY%" mkdir "%SECONDHAND_EVIDENCE_DIRECTORY%"
 
 echo [3/4] Starting backend on 127.0.0.1:48080 ...
-start "Backend-48080" "%JAVA_HOME%\bin\java.exe" -jar "server\target\secondhand-backend-1.0.0.jar" --spring.flyway.enabled=true --spring.flyway.target=5 --server.address=127.0.0.1
+start "Backend-48080" "%JAVA_HOME%\bin\java.exe" -jar "server\target\secondhand-backend-1.0.0.jar" --spring.flyway.enabled=true --spring.flyway.target=6 --server.address=127.0.0.1
 
 echo [4/4] Starting frontends ...
 start "web-app-5173" cmd /k "cd /d C:\Users\78613\secondhand-platform\web-app && pnpm dev"

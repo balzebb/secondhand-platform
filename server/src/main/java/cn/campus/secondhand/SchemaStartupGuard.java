@@ -33,9 +33,9 @@ public class SchemaStartupGuard {
         };
     }
     static int migrationTarget(MigrationVersion version){
-        if(version==null||version.equals(MigrationVersion.LATEST))return 5;
-        for(int target=1;target<=5;target++)if(version.equals(MigrationVersion.fromVersion(Integer.toString(target))))return target;
-        throw new IllegalStateException("UNSUPPORTED_MIGRATION_TARGET: supported targets are 1, 2, 3, 4, 5 and latest");
+        if(version==null||version.equals(MigrationVersion.LATEST))return 6;
+        for(int target=1;target<=6;target++)if(version.equals(MigrationVersion.fromVersion(Integer.toString(target))))return target;
+        throw new IllegalStateException("UNSUPPORTED_MIGRATION_TARGET: supported targets are 1, 2, 3, 4, 5, 6 and latest");
     }
     @Bean static BeanFactoryPostProcessor schemaStartupCheck(Environment environment) {
         return factory -> {
@@ -64,7 +64,7 @@ public class SchemaStartupGuard {
         if(history&&migrationsEnabled){validateAdoptionProgress(
             Long.parseLong(scalar(connection,"SELECT COUNT(*) FROM flyway_schema_history WHERE type='BASELINE'")),
             Long.parseLong(scalar(connection,"SELECT COUNT(*) FROM flyway_schema_history WHERE type='BASELINE' AND version REGEXP '^0+$' AND success=1")),
-            Long.parseLong(scalar(connection,"SELECT COUNT(*) FROM flyway_schema_history WHERE version REGEXP '^0*[0-5]$' AND success=1")));
+            Long.parseLong(scalar(connection,"SELECT COUNT(*) FROM flyway_schema_history WHERE version REGEXP '^0*[0-6]$' AND success=1")));
             var entries=SchemaVersionVerifier.readEntries(connection);
             int versions=entries.size()-("BASELINE".equals(entries.get(0).type())?1:0);
             SchemaVersionVerifier.verifyEntries(entries,versions);
@@ -72,7 +72,7 @@ public class SchemaStartupGuard {
         if(!history&&!migrationsEnabled)new SchemaAdoptionVerifier().verifyRuntime(connection);
     }
     static void validateAdoptionProgress(long baselines,long zeroBaselines,long completedVersions){
-        if(baselines>0&&(baselines!=1||zeroBaselines!=1||(completedVersions<4||completedVersions>6)))throw new IllegalStateException("RECOVERY_REQUIRED: explicit adoption baseline exists without all required successful versions");
+        if(baselines>0&&(baselines!=1||zeroBaselines!=1||(completedVersions<4||completedVersions>7)))throw new IllegalStateException("RECOVERY_REQUIRED: explicit adoption baseline exists without all required successful versions");
     }
     static void validateHistory(boolean enabled,boolean exists,long rows,long failed) {
         if(!exists)return;

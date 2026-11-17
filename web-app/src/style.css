@@ -1423,3 +1423,57 @@ main.has-page-rail > .recovery-entry {
 }
 .market-empty p { margin: 0; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+/* 收藏：卡片心形按钮、收藏页状态标记 */
+.card-shell { position: relative; display: flex; min-width: 0; }
+.card-shell > .product-card { width: 100%; height: 100%; }
+.card-fav {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, .8);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .9);
+  color: var(--text3);
+  cursor: pointer;
+  transition: color .18s ease, transform .18s ease, background .18s ease;
+}
+.card-fav:hover { color: var(--price); background: #fff; transform: translateY(-1px); }
+.card-fav:focus-visible { outline: 2px solid var(--price); outline-offset: 2px; }
+.card-fav.on { color: var(--price); }
+.card-fav.pulse { animation: fav-pop .46s cubic-bezier(.34, 1.56, .64, 1); }
+.card-state {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, .78);
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: .02em;
+  pointer-events: none;
+}
+.fav-button { display: inline-flex; align-items: center; gap: 5px; }
+.fav-button.on { color: var(--price); border-color: rgba(255, 77, 31, .38); background: #fff5f2; }
+@keyframes fav-pop {
+  0% { transform: scale(1); }
+  38% { transform: scale(1.26); }
+  68% { transform: scale(.94); }
+  100% { transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-fav { transition: color .12s ease; }
+  .card-fav.pulse { animation: none; }
+}
+@media (hover: none) {
+  .card-fav:hover { transform: none; }
+}
