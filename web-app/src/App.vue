@@ -387,6 +387,26 @@ async function offShelfProduct(product: Product) {
 }
 onMounted(()=>void loadProducts())
 const visibleProducts=computed(()=>products.value)
+
+/* 推荐轨道：按分类轮流取，最多 8 件，避免整条都是同一类 */
+const recommendations = computed(() => {
+  const pool = products.value.filter(product => product.status === 'ON_SALE')
+  if (!pool.length) return []
+  const grouped = new Map<string, Product[]>()
+  pool.forEach(product => {
+    const list = grouped.get(product.category)
+    if (list) list.push(product)
+    else grouped.set(product.category, [product])
+  })
+  const picked: Product[] = []
+  for (let round = 0; round < 8 && picked.length < 8; round++) {
+    for (const list of grouped.values()) {
+      const item = list[round]
+      if (item && picked.length < 8) picked.push(item)
+    }
+  }
+  return picked
+})
 const unreadNoticeCount = computed(() => messages.value.filter((item) => !item.read_status).length)
 const unreadChatCount = computed(() => chats.value.filter((item) => item.receiver_id === memberId.value && !item.read_status).length)
 let messageTimer: ReturnType<typeof setInterval> | undefined
@@ -841,6 +861,24 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
           </div>
         </div>
       </div>
+      <section v-if="recommendations.length > 2" class="recommend" aria-labelledby="recommend-title">
+        <div class="recommend-head">
+          <div>
+            <p class="recommend-kicker">同学都在看</p>
+            <h2 id="recommend-title">顺着这条轨道逛一圈</h2>
+          </div>
+          <span class="recommend-count">{{ recommendations.length }} 件轮播展示 · 鼠标悬停暂停</span>
+        </div>
+        <div class="recommend-viewport">
+          <div class="recommend-track">
+            <div v-for="copy in 2" :key="copy" class="recommend-group" :aria-hidden="copy === 2" :inert="copy === 2">
+              <div v-for="product in recommendations" :key="product.id" class="recommend-item">
+                <ProductCard :product="product" :image-url="productImages[product.id]?.[0]" @open="openProduct(product)" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
       <div class="feed-bar">
         <div class="feed-heading">
           <h2>{{ activeCategory === '全部' ? '在售闲置' : activeCategory }}</h2>
