@@ -392,7 +392,7 @@ async function loadFavorites(page = favoritesPage.value) {
       favoritesPage.value = result.data.page
       favoritesTotal.value = result.data.total
       favorites.value = result.data.records.map(toFavoriteProduct)
-      favoriteIds.value = favorites.value.map(product => product.id)
+      favoriteIds.value = Array.from(new Set([...favoriteIds.value, ...favorites.value.map(product => product.id)]))
       await Promise.all(favorites.value.map(product => loadProductImages(product.id)))
     } else { favorites.value = []; favoritesTotal.value = 0; notice.value = result.message || '收藏列表加载失败' }
   } catch { notice.value = '收藏列表加载失败，请检查连接后重试。' }
