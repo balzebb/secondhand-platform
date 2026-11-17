@@ -109,6 +109,20 @@ const products = ref<Product[]>([])
 const marketPage=ref(1),marketTotal=ref(0),marketBusy=ref(false),marketSize=12
 let marketRequest=0,marketFilterTimer:ReturnType<typeof setTimeout>|undefined
 const productImages = ref<Record<number, string[]>>({})
+/* 详情页图片画廊：当前看图序号、当前商品图片列表、上/下一张 */
+const detailImageIndex = ref(0)
+const detailImages = computed(() => {
+  const id = selected.value?.id
+  if (id === undefined) return []
+  return productImages.value[id] || []
+})
+const detailImageCurrent = computed(() => detailImages.value[Math.min(detailImageIndex.value, detailImages.value.length - 1)] || '')
+function shiftDetailImage(step: number) {
+  const total = detailImages.value.length
+  if (!total) return
+  detailImageIndex.value = (detailImageIndex.value + step + total) % total
+}
+watch(selected, () => { detailImageIndex.value = 0 })
 async function loadProductImages(id: number) {
   try { const result = await fetch(`${apiBase}/products/${id}/images`).then(response => response.json()); if (result.code === 0) productImages.value[id] = result.data.map((image: { url: string }) => new URL(image.url, apiBase).href) }
   catch { productImages.value[id] = [] }
@@ -1030,7 +1044,22 @@ async function logout() { const sessionHeaders = headers(); orderSubmission.valu
   </main>
   <div v-if="selected" class="mask" @click.self="selected = null"><aside class="detail">
     <button class="close" @click="selected = null">×</button>
-    <div v-if="productImages[selected.id]?.length" style="display:flex;gap:8px;overflow:auto"><img v-for="url in productImages[selected.id]" :key="url" :src="url" :alt="selected.title" style="max-width:100%;max-height:280px;object-fit:contain" /></div>
+    <div v-if="detailImages.length" class="detail-gallery">
+      <div class="gallery-stage">
+        <img :src="detailImageCurrent" :alt="`${selected.title} 图片 ${detailImageIndex + 1}`">
+        <span v-if="detailImages.length > 1" class="gallery-count">{{ detailImageIndex + 1 }} / {{ detailImages.length }}</span>
+        <template v-if="detailImages.length > 1">
+          <button class="gallery-nav prev" type="button" aria-label="上一张图片" @click="shiftDetailImage(-1)">‹</button>
+          <button class="gallery-nav next" type="button" aria-label="下一张图片" @click="shiftDetailImage(1)">›</button>
+        </template>
+      </div>
+      <div v-if="detailImages.length > 1" class="gallery-thumbs">
+        <button v-for="(url, index) in detailImages" :key="url" class="gallery-thumb" :class="{ active: index === detailImageIndex }" type="button"
+          :aria-label="`查看第 ${index + 1} 张图片`" :aria-current="index === detailImageIndex" @click="detailImageIndex = index">
+          <img :src="url" alt="" loading="lazy">
+        </button>
+      </div>
+    </div>
     <div v-else class="detail-cover" :class="`cover-${selected.category}`">{{ selected.category }}</div>
     <p class="condition">{{ selected.condition }} · {{ selected.campus }} · 在售（打开详情时核对）</p>
     <h2>{{ selected.title }}</h2><p class="detail-price">¥{{ selected.price }}</p><p class="description">{{ selected.description }}</p>
