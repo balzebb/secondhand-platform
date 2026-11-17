@@ -18,6 +18,7 @@ async function submit() {
   if (!currentPassword) { feedback.value = '请填写当前密码。'; return }
   if (newPassword.length < 6 || newPassword.length > 64 || new TextEncoder().encode(newPassword).length > 72) { feedback.value = '新密码须6–64位，UTF-8编码最多72字节。'; return }
   if (newPassword !== confirmation.value.trim()) { feedback.value = '两次输入的新密码不一致。'; return }
+  if (!window.confirm('确认修改密码吗？修改后需要重新登录。')) return
   const selected = generation, controller = new AbortController(); request = controller
   busy.value = true; feedback.value = ''; clear()
   const timeout = window.setTimeout(() => controller.abort(), 10000)

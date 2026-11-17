@@ -40,6 +40,7 @@ async function buy(productId:number,title:string,addressId:number|null){
     await send();return
   }
   if(!addressId){emit('notice','请先保存并选择本人的收货地址。');return}
+  if (!window.confirm(`确认用所选地址下单购买“${title}”吗？`)) return
   pending.value={key:crypto.randomUUID(),productId,addressId,title}
   try{sessionStorage.setItem(storageKey(),JSON.stringify(pending.value))}
   catch{emit('notice','浏览器无法保存恢复信息；请在当前页面核对结果，勿刷新。')}

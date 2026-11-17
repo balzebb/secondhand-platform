@@ -75,6 +75,7 @@ async function reset() {
   if (!name || name.length > 32 || !/^[A-Za-z0-9_-]{43}$/.test(code)) { message.value = '请填写用户名及43位恢复码。'; return }
   if (password.length < 6 || password.length > 64 || new TextEncoder().encode(password).length > 72) { message.value = '新密码须6–64位，UTF-8编码最多72字节。'; return }
   if (password !== confirmation.value.trim()) { message.value = '两次输入的新密码不一致。'; return }
+  if (!window.confirm('确认重置密码吗？提交成功后，此恢复码将失效。')) return
   await operation(async () => {
     clearSecrets(); await call('recover-password', 'POST', { username: name, recoveryCode: code, newPassword: password }, false)
     message.value = '密码已重置，请关闭此窗口，用新密码登录。恢复码已失效，登录后请生成新的恢复码。'; emit('reset')

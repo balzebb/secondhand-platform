@@ -88,7 +88,7 @@
   box-shadow: none;
 }
 #governance p { line-height: 1.7; color: var(--text2); overflow-wrap: anywhere; font-size: 12px; }
-#governance h3 { margin: 16px 0 8px; font-size: 14px; }
+#governance .page-content h3 { margin: 16px 0 8px; font-size: 14px; }
 #governance .order-card {
   display: flex;
   align-items: center;

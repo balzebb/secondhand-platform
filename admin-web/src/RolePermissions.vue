@@ -23,7 +23,9 @@ function toggle(permission:Permission,checked:boolean) {
   else {next.delete(permission.code);if(permission.kind==='MENU')catalog.value.filter(p=>p.menu===permission.menu).forEach(p=>next.delete(p.code))}
   grants.value=[...next]
 }
-async function save(){if(!current.value?.editable||busy.value)return;busy.value=true;try{const data=await call(`/rbac/roles/${selected.value}`,{method:'PUT',body:JSON.stringify({version:current.value.version,permissions:grants.value})});current.value.version=data.version;current.value.permissions=[...grants.value];feedback.value='权限已保存，已有登录会话的下一次接口调用立即按新权限校验。';emit('updated')}catch(error){feedback.value=error instanceof Error?error.message:'保存失败'}finally{busy.value=false}}
+async function save(){if(!current.value?.editable||busy.value)return;
+  if (!window.confirm('确认保存所选角色的权限吗？变更会在该角色下次调用接口时生效。')) return
+  busy.value=true;try{const data=await call(`/rbac/roles/${selected.value}`,{method:'PUT',body:JSON.stringify({version:current.value.version,permissions:grants.value})});current.value.version=data.version;current.value.permissions=[...grants.value];feedback.value='权限已保存，已有登录会话的下一次接口调用立即按新权限校验。';emit('updated')}catch(error){feedback.value=error instanceof Error?error.message:'保存失败'}finally{busy.value=false}}
 onMounted(load)
 </script>
 <template>

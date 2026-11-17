@@ -254,6 +254,21 @@ th, td {
 th { background: #f8faff; color: #60718e; font-size: 12px; font-weight: 600; }
 tbody tr:hover { background: #fbfcff; }
 td.actions { overflow: visible; }
+.ticket-table th:last-child,
+.ticket-table td.actions {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  width: 196px;
+  min-width: 196px;
+  white-space: normal;
+  box-shadow: -1px 0 0 var(--line);
+}
+.ticket-table td.actions { background: var(--surface); }
+@media (max-width: 640px) {
+  .ticket-table th:last-child,
+  .ticket-table td.actions { position: static; min-width: 150px; }
+}
 td.actions button {
   min-height: 28px;
   font-size: 12px;

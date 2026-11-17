@@ -540,7 +540,7 @@ public class ApiController {
         for (Map<String,Object> item : items) for (String keyword : String.valueOf(item.get("keywords")).toLowerCase(Locale.ROOT).split("\\s+")) if (!keyword.isBlank() && question.contains(keyword)) return ok(Map.of("matched",true,"question",item.get("question"),"answer",item.get("answer")));
         return ok(Map.of("matched",false,"answer","暂未找到匹配的自助答案。你可以提交客服工单，管理员会继续处理。"));
     }
-    @GetMapping("/chats/mine") public Map<String,Object> chats(@RequestHeader(value="Authorization",required=false) String auth) { long m=member(auth); return ok(db.queryForList("SELECT id,sender_id,receiver_id,product_id,content,read_status,create_time FROM sh_chat_message WHERE sender_id=? OR receiver_id=? ORDER BY id DESC",m,m)); }
+    @GetMapping("/chats/mine") public Map<String,Object> chats(@RequestHeader(value="Authorization",required=false) String auth) { long m=member(auth); return ok(db.queryForList("SELECT c.id,c.sender_id,c.receiver_id,c.product_id,c.content,c.read_status,c.create_time,p.nickname AS peer_nickname FROM sh_chat_message c LEFT JOIN sh_member p ON p.id=CASE WHEN c.sender_id=? THEN c.receiver_id ELSE c.sender_id END AND p.deleted=0 WHERE c.sender_id=? OR c.receiver_id=? ORDER BY c.id DESC",m,m,m)); }
     @PostMapping("/chats") public Map<String,Object> sendChat(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody Map<String,Object> body) {
         long sender=member(auth), receiver=longValue(body,"receiverId");
         if(sender==receiver) throw bad("不能给自己发送消息");
@@ -568,7 +568,7 @@ public class ApiController {
         return ok(true);
     }
     @GetMapping("/admin/products") public Map<String,Object> adminProducts(@RequestHeader(value="Authorization",required=false) String auth) { admin(auth); return ok(db.queryForList("SELECT * FROM sh_product WHERE deleted=0 ORDER BY id DESC")); }
-    @GetMapping("/admin/reports") public Map<String,Object> reports(@RequestHeader(value="Authorization",required=false) String auth) { admin(auth); return ok(db.queryForList("SELECT * FROM sh_report WHERE deleted=0 ORDER BY id DESC")); }
+    @GetMapping("/admin/reports") public Map<String,Object> reports(@RequestHeader(value="Authorization",required=false) String auth) { admin(auth); return ok(db.queryForList("SELECT r.* FROM sh_report r WHERE r.deleted=0 AND (NOT ("+reportHistoryEligible("r")+") OR "+visibleHistory("REPORT","r.id")+") ORDER BY r.id DESC")); }
     @PostMapping("/admin/members/{id}/review") @Transactional
     public Map<String,Object> reviewMemberReport(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id,@RequestBody Map<String,Object> body) {
         long reviewer=admin(auth), reportId=longValue(body,"reportId");
@@ -657,8 +657,8 @@ public class ApiController {
     }
     @GetMapping("/admin/tickets") public Map<String,Object> tickets(@RequestHeader(value="Authorization",required=false) String auth) {
         Map<String,Object> account=staffAccount(auth);
-        if("SERVICE".equals(account.get("role"))) return ok(db.queryForList(ticketListSelect()+" WHERE t.deleted=0 AND ((t.status='WAITING' AND t.handler_id IS NULL) OR t.handler_id=?)"+ticketListOrder(),number(account,"id")));
-        return ok(db.queryForList(ticketListSelect()+" WHERE t.deleted=0"+ticketListOrder()));
+        if("SERVICE".equals(account.get("role"))) return ok(db.queryForList(ticketListSelect()+" WHERE t.deleted=0 AND "+visibleHistory("TICKET","t.id")+" AND ((t.status='WAITING' AND t.handler_id IS NULL) OR t.handler_id=?)"+ticketListOrder(),number(account,"id")));
+        return ok(db.queryForList(ticketListSelect()+" WHERE t.deleted=0 AND "+visibleHistory("TICKET","t.id")+ticketListOrder()));
     }
     private String ticketListSelect(){return priorities.enabled()?"SELECT t.*,COALESCE(p.priority,'NORMAL') AS priority,p.suggested_priority,p.suggestion_reason,p.manually_adjusted,p.updated_by AS priority_updated_by,p.update_time AS priority_update_time FROM sh_support_ticket t LEFT JOIN sh_ticket_priority p ON p.ticket_id=t.id":"SELECT t.* FROM sh_support_ticket t";}
     private String ticketListOrder(){return " ORDER BY "+(priorities.enabled()?"FIELD(COALESCE(p.priority,'NORMAL'),'HIGH','NORMAL','LOW'),":"")+"FIELD(t.status,'WAITING','ESCALATED','PROCESSING','RESOLVED','CLOSED'),t.id DESC";}
@@ -710,7 +710,40 @@ public class ApiController {
         db.update("INSERT INTO sh_ticket_history(ticket_id,actor_type,actor_id,action,from_status,to_status,note) VALUES (?,?,?,?,?,?,?)",id,actorType,actor,action,from,to,note);
     }
     @GetMapping("/admin/audits") public Map<String,Object> audits(@RequestHeader(value="Authorization",required=false) String auth) { admin(auth); return ok(db.queryForList("SELECT * FROM sh_audit_log ORDER BY id DESC LIMIT 200")); }
-    @GetMapping("/admin/appeals") public Map<String,Object> appeals(@RequestHeader(value="Authorization",required=false) String auth) { admin(auth); return ok(db.queryForList("SELECT * FROM sh_appeal ORDER BY FIELD(status,'PENDING','APPROVED','REJECTED'),id DESC")); }
+    private String visibleHistory(String type,String idColumn) {
+        return "NOT EXISTS (SELECT 1 FROM sh_audit_log h WHERE h.biz_type='"+type+"' AND h.biz_id="+idColumn+" AND h.action='ADMIN_HISTORY_ARCHIVE')";
+    }
+    private String reportHistoryEligible(String alias) {
+        return alias+".status IN ('CLOSED','REJECTED') AND NOT EXISTS (SELECT 1 FROM sh_appeal a WHERE a.report_id="+alias+".id AND a.status='PENDING')";
+    }
+    @PostMapping("/admin/history/{kind}/{id}/archive") @Transactional
+    public Map<String,Object> archiveHistory(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable String kind,@PathVariable long id) {
+        var actor=lockedStaffAccount(auth);
+        if(!"SUPER_ADMIN".equals(actor.get("role")))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"仅总管可移除历史记录");
+        String type=switch(kind) {
+            case "reports" -> {
+                one("SELECT id FROM sh_report WHERE id=? AND deleted=0 FOR UPDATE",id);
+                if(db.queryForList("SELECT r.id FROM sh_report r WHERE r.id=? AND "+reportHistoryEligible("r"),id).isEmpty())
+                    throw bad("举报未结束、处罚仍有效或存在待审申诉");
+                yield "REPORT";
+            }
+            case "appeals" -> {
+                var row=one("SELECT status FROM sh_appeal WHERE id=? FOR UPDATE",id);
+                if(!Set.of("APPROVED","REJECTED").contains(row.get("status")))throw bad("待审申诉不能移除");
+                yield "APPEAL";
+            }
+            case "tickets" -> {
+                var row=one("SELECT status FROM sh_support_ticket WHERE id=? AND deleted=0 FOR UPDATE",id);
+                if(!"CLOSED".equals(row.get("status")))throw bad("请先关闭工单");
+                yield "TICKET";
+            }
+            default -> throw bad("不支持的记录类型");
+        };
+        if(db.queryForList("SELECT id FROM sh_audit_log WHERE biz_type=? AND biz_id=? AND action='ADMIN_HISTORY_ARCHIVE'",type,id).isEmpty())
+            audit("SUPER_ADMIN",number(actor,"id"),"ADMIN_HISTORY_ARCHIVE",type,id,"移出管理端历史列表");
+        return ok(true);
+    }
+    @GetMapping("/admin/appeals") public Map<String,Object> appeals(@RequestHeader(value="Authorization",required=false) String auth) { admin(auth); return ok(db.queryForList("SELECT a.* FROM sh_appeal a WHERE "+visibleHistory("APPEAL","a.id")+" ORDER BY FIELD(a.status,'PENDING','APPROVED','REJECTED'),a.id DESC")); }
     @PostMapping("/admin/appeals/{id}/decision") @Transactional
     public Map<String,Object> appealDecision(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id,@RequestBody Map<String,Object> body) {
         long a=admin(auth);Map<String,Object> initial=one("SELECT * FROM sh_appeal WHERE id=?",id);

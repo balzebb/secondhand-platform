@@ -20,23 +20,30 @@ public class TicketChatController {
         var list=db.queryForList("SELECT * FROM sh_support_ticket WHERE id=? AND deleted=0"+(lock?" FOR UPDATE":""),id);
         if(list.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND);return list.get(0);
     }
-    private void staff(String auth,Map<String,Object> ticket) {
+    private Map<String,Object> staff(String auth,Map<String,Object> ticket) {
         var account=api.staffAccount(auth);
         if("SERVICE".equals(account.get("role")) && !Objects.equals(account.get("id"),ticket.get("handler_id"))) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能访问本人受理的工单会话");
+        return account;
     }
     private void member(String auth,Map<String,Object> ticket) {
         if(api.authenticatedMember(auth)!=((Number)ticket.get("member_id")).longValue())throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
-    private void writable(Map<String,Object> ticket) {
-        if(!"PROCESSING".equals(ticket.get("status")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"工单不在处理中，临时会话只读");
+    private boolean canWrite(Map<String,Object> ticket,boolean allowEscalated) {
+        return "PROCESSING".equals(ticket.get("status"))
+            || (allowEscalated && "ESCALATED".equals(ticket.get("status")));
+    }
+    private void writable(Map<String,Object> ticket,boolean allowEscalated) {
+        if(!canWrite(ticket,allowEscalated))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"当前角色或工单状态下，会话只读");
     }
     @PostMapping("/admin/tickets/{id}/chat-session") @Transactional
     public Map<String,Object> start(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id) {
-        var ticket=ticket(id,true);staff(auth,ticket);writable(ticket);
-        long actor=((Number)api.staffAccount(auth).get("id")).longValue();
+        var ticket=ticket(id,true);
+        var account=staff(auth,ticket);
+        writable(ticket,!"SERVICE".equals(account.get("role")));
+        long actor=((Number)account.get("id")).longValue();
         int created=db.update("INSERT IGNORE INTO sh_ticket_chat_session(ticket_id,started_by) VALUES (?,?)",id,actor);
         if(created==1)db.update("INSERT INTO sh_notice(member_id,type,title,content,biz_type,biz_id,read_status) VALUES (?,'TICKET','客服会话已开启','处理人员已开启临时会话，可在工单中继续沟通。','TICKET',?,0)",ticket.get("member_id"),id);
-        if(created==1)audit(String.valueOf(api.staffAccount(auth).get("role")),actor,"TICKET_CHAT_START",id,"会话开启");
+        if(created==1)audit(String.valueOf(account.get("role")),actor,"TICKET_CHAT_START",id,"会话开启");
         return ok(true);
     }
     @GetMapping("/tickets/{id}/messages") @Transactional
@@ -44,12 +51,12 @@ public class TicketChatController {
     @GetMapping("/admin/tickets/{id}/messages") @Transactional
     public Map<String,Object> staffMessages(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id) {var ticket=ticket(id,true);staff(auth,ticket);return messages(id,false);}
     @GetMapping("/tickets/{id}/chat-session")
-    public Map<String,Object> memberSession(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id) {var ticket=ticket(id,false);member(auth,ticket);return session(ticket,id);}
+    public Map<String,Object> memberSession(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id) {var ticket=ticket(id,false);member(auth,ticket);return session(ticket,id,true);}
     @GetMapping("/admin/tickets/{id}/chat-session")
-    public Map<String,Object> staffSession(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id) {var ticket=ticket(id,false);staff(auth,ticket);return session(ticket,id);}
-    private Map<String,Object> session(Map<String,Object> ticket,long id) {
+    public Map<String,Object> staffSession(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id) {var ticket=ticket(id,false);var account=staff(auth,ticket);return session(ticket,id,!"SERVICE".equals(account.get("role")));}
+    private Map<String,Object> session(Map<String,Object> ticket,long id,boolean allowEscalated) {
         boolean started=!db.queryForList("SELECT ticket_id FROM sh_ticket_chat_session WHERE ticket_id=?",id).isEmpty();
-        return ok(Map.of("status",ticket.get("status"),"started",started,"writable",started && "PROCESSING".equals(ticket.get("status"))));
+        return ok(Map.of("status",ticket.get("status"),"started",started,"writable",started && canWrite(ticket,allowEscalated)));
     }
     @GetMapping("/ticket-chat/unread")
     public Map<String,Object> memberUnread(@RequestHeader(value="Authorization",required=false) String auth) {
@@ -67,13 +74,13 @@ public class TicketChatController {
     }
     @PostMapping("/tickets/{id}/messages") @Transactional
     public Map<String,Object> memberSend(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id,@RequestBody Map<String,Object> body) {
-        var ticket=ticket(id,true);member(auth,ticket);return send(ticket,id,"MEMBER",api.authenticatedMember(auth),body);
+        var ticket=ticket(id,true);member(auth,ticket);return send(ticket,id,"MEMBER",api.authenticatedMember(auth),body,true);
     }
     @PostMapping("/admin/tickets/{id}/messages") @Transactional
     public Map<String,Object> staffSend(@RequestHeader(value="Authorization",required=false) String auth,@PathVariable long id,@RequestBody Map<String,Object> body) {
-        var ticket=ticket(id,true);staff(auth,ticket);var account=api.staffAccount(auth);return send(ticket,id,String.valueOf(account.get("role")),((Number)account.get("id")).longValue(),body);
+        var ticket=ticket(id,true);var account=staff(auth,ticket);String role=String.valueOf(account.get("role"));return send(ticket,id,role,((Number)account.get("id")).longValue(),body,!"SERVICE".equals(role));
     }
-    private Map<String,Object> send(Map<String,Object> ticket,long id,String type,long sender,Map<String,Object> body) {
+    private Map<String,Object> send(Map<String,Object> ticket,long id,String type,long sender,Map<String,Object> body,boolean allowEscalated) {
         String content=String.valueOf(body.getOrDefault("content","")).trim();
         if(content.isBlank() || content.length()>1000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"消息须为 1 至 1000 字");
         String requestId=String.valueOf(body.getOrDefault("requestId",UUID.randomUUID().toString())).trim();
@@ -83,7 +90,7 @@ public class TicketChatController {
             if(!content.equals(existing.get(0).get("content")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"同一请求标识不能用于不同内容");
             return ok(true);
         }
-        writable(ticket);
+        writable(ticket,allowEscalated);
         if(db.queryForList("SELECT ticket_id FROM sh_ticket_chat_session WHERE ticket_id=?",id).isEmpty())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"客服尚未开启临时会话");
         db.update("INSERT INTO sh_ticket_chat_message(ticket_id,sender_type,sender_id,content,request_id) VALUES (?,?,?,?,?)",id,type,sender,content,requestId);
         audit(type,sender,"TICKET_CHAT_SEND",id,"request="+requestId+";length="+content.length());

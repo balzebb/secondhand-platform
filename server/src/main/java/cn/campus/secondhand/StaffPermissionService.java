@@ -151,6 +151,7 @@ public class StaffPermissionService {
             case "tickets","staffTicketHistory","handleTicket" -> "ticket:read";
             case "audits" -> "audit:read";
             case "appeals" -> "appeal:read";
+            case "archiveHistory" -> "audit:read";
             case "appealDecision" -> "appeal:decide";
             case "adminOrderHistory" -> "flow:read";
             default -> "UNMAPPED";

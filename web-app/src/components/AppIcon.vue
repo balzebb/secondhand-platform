@@ -20,6 +20,8 @@ const paths: Record<string, string> = {
   settings: 'M4 7h16M4 17h16M8 4v6M16 14v6',
   book: 'M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3V4ZM12 6v16M6 8h3M15 8h3',
   camera: 'M3 7h5l2-3h4l2 3h5v14H3V7ZM12 18a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
+  lamp: 'M4 21h16M10 21v-5l4-4M11 5l4-2 5 5-2 4-7-7ZM7 20v1M16 13l-2 2M20 14v2M22 11h1',
+  bag: 'M6 7h12l2 14H4L6 7ZM9 9V6a3 3 0 0 1 6 0v3M8 16h8',
   leaf: 'M20 3C8 2 2 7 5 16c9 4 15-3 15-13ZM5 20L16 8',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
 }

@@ -16,6 +16,12 @@ async function submit(){
   if(busy.value||!props.token||props.staffId<=0)return
   if(!pending.value){
     if(!selected.value||!note.value.trim()){message.value='请选择商品并填写抽检说明。';return}
+    const product = props.products.find(row => String(row.id) === selected.value)
+    const title = String(product?.title || `#${selected.value}`)
+    const confirmation = action.value === 'OFF_SHELF'
+      ? `确认下架“${title}”并记录处罚吗？`
+      : `确认记录“${title}”的抽检通过结论吗？`
+    if (!window.confirm(confirmation)) return
     const record:PendingSpotCheck={id:selected.value,action:action.value==='OFF_SHELF'?'OFF_SHELF':'APPROVE',reviewNote:note.value.trim(),requestId:crypto.randomUUID()}
     try{sessionStorage.setItem(spotCheckStorageKey(props.apiBase,props.staffId),JSON.stringify(record))}
     catch{message.value='无法保存未确认请求，暂不提交；请检查浏览器存储设置。';return}

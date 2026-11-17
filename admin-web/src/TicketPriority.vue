@@ -10,6 +10,7 @@ watch(selected,()=>{priority.value=String(current.value?.priority||'NORMAL');rea
 watch(()=>props.token,()=>{selected.value='';message.value=''})
 async function save(){
   if(!current.value||busy.value)return
+  if (!window.confirm(`确认将工单 #${selected.value} 的优先级设为“${labels[priority.value]}”吗？`)) return
   busy.value=true;message.value='';const session=props.token,id=selected.value
   try{
     const response=await fetch(`${props.apiBase}/admin/tickets/${id}/priority`,{method:'POST',headers:{Authorization:`Bearer ${session}`,'Content-Type':'application/json'},body:JSON.stringify({priority:priority.value,reason:reason.value.trim()}),signal:AbortSignal.timeout(10000)})
