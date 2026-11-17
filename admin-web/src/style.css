@@ -30,6 +30,11 @@
   --shadow-2: 0 8px 24px rgba(23, 36, 64, .08);
   --shadow-3: 0 24px 64px rgba(23, 36, 64, .18);
 
+  /* 桌面浮层安全留白：顶部装饰条会压住页头时调 --chrome-safe-top；
+     右上角悬浮按钮压住「刷新数据」时把 --chrome-safe-right 改成 96px 左右 */
+  --chrome-safe-top: 72px;
+  --chrome-safe-right: 0px;
+
   /* 兼容旧变量 */
   --muted: var(--text2);
   --brand-dark: var(--brand-700);
@@ -398,7 +403,7 @@ td.actions .danger { color: var(--danger); background: var(--danger-bg); }
 .operator button:hover { color: var(--brand); background: transparent; }
 
 .layout > main { min-width: 0; padding: 28px clamp(20px, 3.2vw, 40px) 40px; }
-.layout main > header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 24px; }
+.layout main > header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 24px; padding-top: var(--chrome-safe-top); padding-right: var(--chrome-safe-right); }
 .layout main > header > div { flex: 1; }
 .layout h1 { font-size: 22px; font-weight: 700; letter-spacing: -.6px; margin: 4px 0 0; }
 .layout header .outline { font-size: 12px; background: var(--surface); }
