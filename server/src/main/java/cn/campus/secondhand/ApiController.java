@@ -205,7 +205,7 @@ public class ApiController {
         return ok(true);
     }
 
-    public record MarketProduct(long id,long seller_id,String title,String category,BigDecimal price,Integer condition_level,String description,String status,LocalDateTime create_time,String seller_nickname) {}
+    public record MarketProduct(long id,long seller_id,String title,String category,BigDecimal price,Integer condition_level,String description,String status,LocalDateTime create_time,String seller_nickname,int want_count) {}
     public record MarketPage(List<MarketProduct> records,long total,int page,int size) {}
     public record MarketResponse(int code,String message,MarketPage data) {}
     @GetMapping("/products") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -216,13 +216,13 @@ public class ApiController {
         MarketQuery query=MarketQuery.build(page,size,keyword,category,minPrice,maxPrice,minCondition,sort);
         long total=Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) FROM sh_product p"+query.where(),Long.class,query.arguments().toArray()));
         List<Object> arguments=new ArrayList<>(query.arguments());arguments.add(size);arguments.add((long)(page-1)*size);
-        List<MarketProduct> records=db.query("SELECT p.id,p.seller_id,p.title,p.category,p.price,p.condition_level,p.description,p.status,p.create_time,CASE WHEN m.deleted=0 THEN m.nickname ELSE '用户已注销' END AS seller_nickname FROM sh_product p LEFT JOIN sh_member m ON m.id=p.seller_id"+query.where()+" ORDER BY "+query.order()+" LIMIT ? OFFSET ?",
-            (row,index)->new MarketProduct(row.getLong("id"),row.getLong("seller_id"),row.getString("title"),row.getString("category"),row.getBigDecimal("price"),row.getObject("condition_level",Integer.class),row.getString("description"),row.getString("status"),row.getTimestamp("create_time").toLocalDateTime(),row.getString("seller_nickname")),arguments.toArray());
+        List<MarketProduct> records=db.query("SELECT p.id,p.seller_id,p.title,p.category,p.price,p.condition_level,p.description,p.status,p.create_time,(SELECT COUNT(*) FROM sh_member_favorite f WHERE f.product_id=p.id) AS want_count,CASE WHEN m.deleted=0 THEN m.nickname ELSE '用户已注销' END AS seller_nickname FROM sh_product p LEFT JOIN sh_member m ON m.id=p.seller_id"+query.where()+" ORDER BY "+query.order()+" LIMIT ? OFFSET ?",
+            (row,index)->new MarketProduct(row.getLong("id"),row.getLong("seller_id"),row.getString("title"),row.getString("category"),row.getBigDecimal("price"),row.getObject("condition_level",Integer.class),row.getString("description"),row.getString("status"),row.getTimestamp("create_time").toLocalDateTime(),row.getString("seller_nickname"),row.getInt("want_count")),arguments.toArray());
         return new MarketResponse(0,"ok",new MarketPage(records,total,page,size));
     }
     @GetMapping("/products/{id}")
     public Map<String,Object> publicProduct(@PathVariable long id) {
-        return ok(one("SELECT p.id,p.seller_id,p.title,p.category,p.price,p.condition_level,p.description,p.status,p.create_time,CASE WHEN m.deleted=0 THEN m.nickname ELSE '用户已注销' END AS seller_nickname FROM sh_product p LEFT JOIN sh_member m ON m.id=p.seller_id WHERE p.id=? AND p.deleted=0 AND p.status='ON_SALE'",id));
+        return ok(one("SELECT p.id,p.seller_id,p.title,p.category,p.price,p.condition_level,p.description,p.status,p.create_time,(SELECT COUNT(*) FROM sh_member_favorite f WHERE f.product_id=p.id) AS want_count,CASE WHEN m.deleted=0 THEN m.nickname ELSE '用户已注销' END AS seller_nickname FROM sh_product p LEFT JOIN sh_member m ON m.id=p.seller_id WHERE p.id=? AND p.deleted=0 AND p.status='ON_SALE'",id));
     }
     public record Publication(long id,long seller_id,String title,String category,BigDecimal price,Integer condition_level,String description,String status,LocalDateTime create_time) {}
     public record PublicationPage(List<Publication> records,long total,int page,int size) {}
