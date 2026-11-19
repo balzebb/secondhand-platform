@@ -25,6 +25,11 @@ const paths: Record<string, string> = {
   bag: 'M6 7h12l2 14H4L6 7ZM9 9V6a3 3 0 0 1 6 0v3M8 16h8',
   leaf: 'M20 3C8 2 2 7 5 16c9 4 15-3 15-13ZM5 20L16 8',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  check: 'M20 6 9 17l-5-5',
+  truck: 'M3 7h11v10H3V7ZM14 10h4l3 3v4h-7M6.5 20a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM17.5 20a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2',
+  x: 'M6 6l12 12M18 6L6 18',
+  lock: 'M5 11h14v10H5V11ZM8 11V7a4 4 0 0 1 8 0v4',
 }
 </script>
 <template>
