@@ -17,6 +17,8 @@ public final class SchemaAdoptionVerifier {
     private final JsonNode contract;
     private final JsonNode versionFour;
     private final JsonNode versionFive;
+    private final JsonNode sixAdditions;
+    private final JsonNode versionSix;
     private final JsonNode fiveAdditions;
     public SchemaAdoptionVerifier() throws IOException {
         try(var stream=new ClassPathResource("db/schema-contract.json").getInputStream()){contract=mapper.readTree(stream);}
@@ -32,6 +34,11 @@ public final class SchemaAdoptionVerifier {
         for(String key:List.of("columns","indexes","tables"))
             ((com.fasterxml.jackson.databind.node.ArrayNode)five.get(key)).addAll((com.fasterxml.jackson.databind.node.ArrayNode)fiveAdditions.get(key));
         versionFive=five;
+        try(var stream=new ClassPathResource("db/schema-v6-additions.json").getInputStream()){sixAdditions=mapper.readTree(stream);}
+        var six=versionFive.deepCopy();
+        for(String key:List.of("columns","indexes","tables"))
+            ((com.fasterxml.jackson.databind.node.ArrayNode)six.get(key)).addAll((com.fasterxml.jackson.databind.node.ArrayNode)sixAdditions.get(key));
+        versionSix=six;
     }
     public void verify(Connection connection,Profile profile) throws SQLException,IOException {
         verify(connection,profile,false);
@@ -49,7 +56,7 @@ public final class SchemaAdoptionVerifier {
         verifyMigrated(connection,originalProfile,3);
     }
     public void verifyMigrated(Connection connection,Profile originalProfile,int target) throws SQLException,IOException {
-        if(target<1||target>5)throw new SQLException("Unsupported migration target");
+        if(target<1||target>6)throw new SQLException("Unsupported migration target");
         JsonNode columns=query(connection,"SELECT JSON_ARRAY(TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,COLLATION_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME<>'flyway_schema_history' ORDER BY TABLE_NAME,ORDINAL_POSITION");
         JsonNode indexes=query(connection,"SELECT JSON_ARRAY(TABLE_NAME,INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,SUB_PART,INDEX_TYPE,COLLATION) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME<>'flyway_schema_history' ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX");
         JsonNode tables=query(connection,"SELECT JSON_ARRAY(TABLE_NAME,ENGINE,TABLE_COLLATION) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME<>'flyway_schema_history' ORDER BY TABLE_NAME");
@@ -62,6 +69,17 @@ public final class SchemaAdoptionVerifier {
             JsonNode foreign=query(connection,"SELECT JSON_ARRAY(k.TABLE_NAME,k.CONSTRAINT_NAME,k.COLUMN_NAME,k.REFERENCED_TABLE_SCHEMA=DATABASE(),k.REFERENCED_TABLE_NAME,k.REFERENCED_COLUMN_NAME,r.UPDATE_RULE,r.DELETE_RULE) FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME IN ('sh_staff_permission_profile','sh_order_confirmation','sh_order_review','sh_transaction_flow_review','sh_ticket_priority') AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION");
             verifyFiveOwnership(foreign);
         }
+        if(target>=6){
+            JsonNode foreign=query(connection,"SELECT JSON_ARRAY(k.TABLE_NAME,k.CONSTRAINT_NAME,k.COLUMN_NAME,k.REFERENCED_TABLE_SCHEMA=DATABASE(),k.REFERENCED_TABLE_NAME,k.REFERENCED_COLUMN_NAME,r.UPDATE_RULE,r.DELETE_RULE) FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME='sh_member_favorite' AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.CONSTRAINT_NAME,k.ORDINAL_POSITION");
+            verifySixOwnership(foreign);
+        }
+    }
+    void verifySixOwnership(JsonNode foreign) throws SQLException {
+        if(foreign==null||!foreign.isArray())throw new SQLException("Unsupported V6 favorite ownership constraints");
+        var expected=new HashSet<String>();var actual=new HashSet<String>();
+        for(var row:sixAdditions.get("foreign"))expected.add(row.toString());
+        for(var row:foreign)if(!row.isArray()||row.size()!=8||!actual.add(row.toString()))throw new SQLException("Unsupported V6 favorite ownership constraints");
+        if(!actual.equals(expected))throw new SQLException("Missing or changed V6 favorite ownership constraint");
     }
     void verifyFiveOwnership(JsonNode foreign) throws SQLException {
         if(foreign==null||!foreign.isArray())throw new SQLException("Unsupported V5 ownership constraints");
@@ -87,8 +105,8 @@ public final class SchemaAdoptionVerifier {
         verifyMetadata(columns,indexes,tables,profile,migrated,complete,3);
     }
     void verifyMetadata(JsonNode columns,JsonNode indexes,JsonNode tables,Profile profile,boolean migrated,boolean complete,int target) throws SQLException {
-        if(target<1||target>5)throw new SQLException("Unsupported migration target");
-        JsonNode contract=target>=5?versionFive:target>=4?versionFour:this.contract;
+        if(target<1||target>6)throw new SQLException("Unsupported migration target");
+        JsonNode contract=target>=6?versionSix:target>=5?versionFive:target>=4?versionFour:this.contract;
         Set<String> required=new HashSet<>();
         for(JsonNode table:contract.get("tables"))if(migrated||complete||profile==Profile.CURRENT||LEGACY_TABLES.contains(table.get(0).asText()))required.add(table.get(0).asText());
         var expectedTables=keyed(contract.get("tables"),1);var actualTables=keyed(tables,1);

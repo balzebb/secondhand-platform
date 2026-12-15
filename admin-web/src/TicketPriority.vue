@@ -30,4 +30,4 @@ async function save(){
     </form><p v-if="message" role="status">{{message}}</p>
   </section>
 </template>
-<style scoped>.priority-panel{margin-bottom:16px}.priority-panel form{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.priority-panel label{display:grid;gap:6px}.priority-panel p{width:100%;overflow-wrap:anywhere}.priority-panel input,.priority-panel select{max-width:100%;padding:8px}@media(max-width:600px){.priority-panel label{width:100%}}</style>
+<style scoped>.priority-panel{margin-bottom:16px;padding:20px 22px}.priority-panel form{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.priority-panel label{display:grid;gap:6px}.priority-panel p{width:100%;overflow-wrap:anywhere}.priority-panel input,.priority-panel select{max-width:100%;padding:8px}@media(max-width:600px){.priority-panel label{width:100%}}</style>

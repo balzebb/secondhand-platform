@@ -46,3 +46,6 @@
 *.iml
 Thumbs.db
 .DS_Store
+
+# Local design preview scratch
+/taste-preview/

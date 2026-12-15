@@ -25,7 +25,7 @@ final class SchemaVersionVerifier {
     }
 
     static void verifyEntries(List<Entry> entries,int target) throws SQLException {
-        if(target<1||target>5)throw new SQLException("Unsupported migration target");
+        if(target<1||target>6)throw new SQLException("Unsupported migration target");
         int offset=!entries.isEmpty()&&"BASELINE".equals(entries.get(0).type())?1:0;
         if(entries.size()!=target+offset||offset==1&&target<3)throw new SQLException("Incomplete or unsupported migration history");
         if(offset==1)require(entries.get(0),"0","BASELINE");
@@ -34,6 +34,7 @@ final class SchemaVersionVerifier {
         if(target>=3)require(entries.get(offset+2),"3","JDBC");
         if(target>=4)require(entries.get(offset+3),"4","SQL");
         if(target>=5)require(entries.get(offset+4),"5","SQL");
+        if(target>=6)require(entries.get(offset+5),"6","SQL");
     }
 
     static List<Entry> readEntries(Connection connection) throws SQLException {
